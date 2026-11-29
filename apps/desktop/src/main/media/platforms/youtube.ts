@@ -1,6 +1,9 @@
 import { copyFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseTimeRange } from '@grabbit/utils';
+import {
+  buildFormatArgs as coreBuildFormatArgs,
+  extractMediaOptionsFromFormats,
+} from '@grabbit/core/media/ytdlp-options';
 import type { MediaOption, PlatformMetadata } from '../../../shared/types';
 import { getMediaConfig } from '../config';
 import { YtDlpMetadata, YtDlpRunner } from '../ytdlp-runner';
@@ -73,53 +76,8 @@ export function standardMediaOptions(): MediaOption[] {
   return [...audioOptions(), ...standardVideoOptions()];
 }
 
-export function extractMediaOptionsFromFormats(
-  raw: YtDlpMetadata,
-  options?: { includeAudio?: boolean; fallbackStandardQualities?: boolean }
-): MediaOption[] {
-  const includeAudio = options?.includeAudio ?? true;
-  const fallbackStandard = options?.fallbackStandardQualities ?? false;
-  const result: MediaOption[] = [];
-  const sizeOf = (f: { filesize?: number; filesize_approx?: number; tbr?: number }) =>
-    f.filesize || f.filesize_approx || (f.tbr && raw.duration ? Math.round(((f.tbr * 1000) / 8) * raw.duration) : 0);
-
-  let bestAudioBytes = 0;
-  for (const f of raw.formats ?? []) {
-    if (f.vcodec === 'none' && f.acodec && f.acodec !== 'none') bestAudioBytes = Math.max(bestAudioBytes, sizeOf(f));
-  }
-
-  if (includeAudio) result.push(...audioOptions(bestAudioBytes || undefined));
-
-  const heightSize = new Map<number, number>();
-  for (const f of raw.formats ?? []) {
-    if (f.height && f.height >= 144 && f.vcodec && f.vcodec !== 'none') {
-      heightSize.set(f.height, Math.max(heightSize.get(f.height) ?? 0, sizeOf(f)));
-    }
-  }
-  for (const h of [...heightSize.keys()].sort((a, b) => b - a)) {
-    const videoBytes = heightSize.get(h) || 0;
-    result.push({
-      format: 'video',
-      qualityId: `${h}p`,
-      label: formatResolutionLabel(h),
-      extension: 'mp4',
-      estimatedSizeBytes: videoBytes > 0 ? videoBytes + bestAudioBytes : undefined,
-    });
-  }
-
-  if (!result.some((o) => o.format === 'video')) {
-    if (fallbackStandard) result.push(...standardVideoOptions());
-    else
-      result.push({
-        format: 'video',
-        qualityId: 'best',
-        label: 'Best quality',
-        extension: 'mp4',
-        estimatedSizeBytes: raw.filesize || raw.filesize_approx,
-      });
-  }
-  return result;
-}
+/** Shared with the mobile app's on-device yt-dlp (see @grabbit/core/media/ytdlp-options). */
+export { extractMediaOptionsFromFormats };
 
 /** Cookie arguments from the settings (a cookies.txt file wins over a browser). */
 export function cookieArgs(): string[] {
@@ -144,75 +102,9 @@ export function getYouTubeYtDlpExtraArgs(): string[] {
   return [...args, ...cookieArgs()];
 }
 
-/** Sanitize user-supplied subtitle language selector (e.g. "en,fa" or "en.*"). */
-function sanitizeSubLangs(raw?: string): string {
-  const cleaned = (raw ?? '').trim();
-  return /^[a-zA-Z0-9,._*-]{1,32}$/.test(cleaned) ? cleaned : 'en,en-US,fa';
-}
-
 /** yt-dlp arguments + format selector for an audio/video choice. Shared by the yt-dlp based adapters. */
 export function buildFormatArgs(request: DownloadRequest): { formatSelector: string; args: string[]; ext: string } {
-  const sharedExtra: string[] = [];
-  if (request.embedChapters) {
-    sharedExtra.push('--embed-chapters');
-  }
-
-  if (request.timeRange) {
-    const parsed = parseTimeRange(request.timeRange);
-    if (parsed) {
-      sharedExtra.push('--download-sections', `*${parsed.formatted}`);
-    }
-  }
-  if (request.speedLimitBytesPerSec && request.speedLimitBytesPerSec > 0) {
-    sharedExtra.push('--limit-rate', String(Math.round(request.speedLimitBytesPerSec)));
-  }
-
-  if (request.format === 'audio') {
-    const isM4A = request.qualityId === 'm4a';
-    const isFlac = request.qualityId === 'flac';
-    const ext = isM4A ? 'm4a' : isFlac ? 'flac' : 'mp3';
-
-    let audioQuality = '0';
-    if (request.qualityId === 'mp3-320') audioQuality = '320K';
-    else if (request.qualityId === 'mp3-192') audioQuality = '192K';
-    else if (request.qualityId === 'mp3-128') audioQuality = '128K';
-
-    return {
-      ext,
-      formatSelector:
-        ext === 'm4a' ? 'bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best' : 'bestaudio/best',
-      args: [
-        '--extract-audio',
-        '--audio-format',
-        ext,
-        '--audio-quality',
-        audioQuality,
-        '--embed-metadata',
-        '--embed-thumbnail',
-        '--convert-thumbnails',
-        'jpg',
-        ...sharedExtra,
-      ],
-    };
-  }
-
-  let formatSelector = 'bestvideo+bestaudio/best';
-  const height = parseInt(request.qualityId, 10);
-  if (request.qualityId.endsWith('p') && !isNaN(height)) {
-    formatSelector = `bestvideo[height<=${height}]+bestaudio/best[height<=${height}]/best`;
-  }
-  const videoExtra: string[] = [...sharedExtra];
-  if (request.subtitles) {
-    videoExtra.push('--write-subs', '--write-auto-subs', '--sub-langs', sanitizeSubLangs(request.subtitleLang), '--embed-subs');
-  }
-  if (request.sponsorBlock) {
-    videoExtra.push('--sponsorblock-remove', 'default');
-  }
-  return {
-    ext: 'mp4',
-    formatSelector,
-    args: ['--merge-output-format', 'mp4', '--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg', ...videoExtra],
-  };
+  return coreBuildFormatArgs(request);
 }
 
 /** Download through yt-dlp with a stable output name, so a resumed job finds its .part files. */

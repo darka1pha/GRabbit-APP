@@ -18,6 +18,7 @@ import { isScheduleWindowActive } from '@grabbit/core';
 import { mobileSettingsManager } from './settings-manager';
 import { mobileBridge } from './bridge';
 import { notificationService } from './notification-service';
+import { onDeviceYtDlp, uriToPath, pathToUri } from './ytdlp';
 
 export interface MobileDownloadTask {
   id: string;
@@ -58,6 +59,10 @@ export interface MobileDownloadTask {
   };
   headers?: Record<string, string>;
   referrer?: string;
+  /** 'ytdlp': downloaded and merged by on-device yt-dlp. Unset: a plain HTTP stream. */
+  engine?: 'ytdlp';
+  /** Post-processing step yt-dlp is in (Merger, ExtractAudio...), for display. */
+  stage?: string;
   createdAt: number;
   completedAt?: number;
 }
@@ -698,6 +703,13 @@ class MobileDownloadManager {
         this.notifyTasksThrottled(task.id);
       };
 
+      // On-device yt-dlp downloads and merges social media itself (Android builds)
+      if (task.kind === 'media' && !task.streamUrl && onDeviceYtDlp.isAvailable()) {
+        task.engine = 'ytdlp';
+        await this.executeYtDlpDownload(task);
+        return;
+      }
+
       // If this is a social media task and doesn't yet have a resolved direct CDN stream URL, resolve it now
       let targetUrl = task.streamUrl || task.url;
       if (task.kind === 'media' && !task.streamUrl) {
@@ -795,49 +807,11 @@ class MobileDownloadManager {
         } catch {
           // Keep tracked receivedBytes when size lookup is unavailable
         }
-        if (finalBytes <= 0 && task.totalBytes > 0) {
-          finalBytes = task.totalBytes;
-        }
-
-        task.status = 'completed';
-        task.progress = 1;
-        task.receivedBytes = finalBytes;
-        if (!task.totalBytes || task.totalBytes <= 0 || finalBytes > task.totalBytes) {
-          task.totalBytes = finalBytes;
-        }
-        task.speed = 0;
-        task.eta = 0;
-        task.activeConnections = 0;
-        task.completedAt = Date.now();
-        task.resumeData = undefined;
-        this.resumables.delete(task.id);
-        this.speedTracking.delete(task.id);
-        this.lastProgressNotifyTime.delete(task.id);
-
-        // Auto-save to Media Library if configured in settings
-        const settings = mobileSettingsManager.getSettings();
-        if (settings.autoSaveToLibrary && (task.category === 'video' || task.category === 'images')) {
-          this.saveToMediaLibrary(task.id).catch(() => {});
-        }
-
-        this.notifyTasks();
-        this.persistTasksImmediately();
-        notificationService.notifyDownloadCompleted(task).catch(() => {});
-        const finishedQueue = this.queues.get(task.queueId);
-        if (finishedQueue?.enabled && finishedQueue.afterQueue === 'stopQueue') {
-          const hasPendingInQueue = Array.from(this.tasks.values()).some(
-            (t) => t.queueId === finishedQueue.id && (t.status === 'queued' || t.status === 'downloading')
-          );
-          if (!hasPendingInQueue) {
-            finishedQueue.enabled = false;
-            this.notifyQueues();
-            this.persistQueuesImmediately();
-          }
-        }
-        this.pumpQueues();
+        this.completeTask(task, finalBytes);
       }
     } catch (err: any) {
       this.resolveAborts.delete(task.id);
+      if (!this.tasks.has(task.id)) return; // canceled and removed while running
       if ((task.status as string) !== 'paused') {
         task.status = 'error';
         task.error = err.message || 'Download failed';
@@ -853,6 +827,120 @@ class MobileDownloadManager {
         this.pumpQueues();
       }
     }
+  }
+
+  /** Folder where yt-dlp keeps a task's partial streams, so pause/resume continues them. */
+  private ytdlpWorkDir(id: string): string {
+    return `${this.getBaseDir()}ytdlp-work/${id}/`;
+  }
+
+  /**
+   * Downloads a media task with on-device yt-dlp: real quality selection, video+audio merging and
+   * audio conversion, all on the phone. Pausing stops the process; resuming continues the
+   * .part files in the task's work folder.
+   */
+  private async executeYtDlpDownload(task: MobileDownloadTask) {
+    const abort = new AbortController();
+    this.resolveAborts.set(task.id, abort);
+    const workDirUri = this.ytdlpWorkDir(task.id);
+    try {
+      const filePath = await onDeviceYtDlp.download({
+        url: task.url,
+        platform: task.platform,
+        format: task.format,
+        qualityId: task.qualityId,
+        title: task.title,
+        author: task.author,
+        workDir: uriToPath(workDirUri),
+        processId: task.id,
+        speedLimitBytesPerSec: task.speedLimit,
+        signal: abort.signal,
+        onStage: (stage) => {
+          const current = this.tasks.get(task.id);
+          if (!current || current.status !== 'downloading') return;
+          current.stage = stage;
+          this.notifyTasksThrottled(task.id);
+        },
+        onProgress: (p) => {
+          const current = this.tasks.get(task.id);
+          if (!current || current.status !== 'downloading') return;
+          const total = p.totalBytes && p.totalBytes > 0 ? p.totalBytes : current.totalBytes;
+          const received =
+            p.downloadedBytes ?? (total > 0 ? Math.round((p.percent / 100) * total) : current.receivedBytes);
+          current.stage = undefined;
+          current.totalBytes = total;
+          current.receivedBytes = received;
+          current.progress = Math.min(1, Math.max(0, p.percent / 100));
+          if (p.speed) current.speed = Math.round(p.speed);
+          current.eta = p.eta ?? null;
+          current.segments = [{ start: 0, end: total > 0 ? total - 1 : null, received, part: '0' }];
+          this.notifyTasksThrottled(task.id);
+        },
+      });
+      if (!this.tasks.has(task.id) || (task.status as string) !== 'downloading') return;
+
+      // Move the merged file next to the other downloads, under its real extension
+      const extension = filePath.split('.').pop()?.toLowerCase() || task.extension;
+      const baseName = task.fileName.replace(/\.[^.]+$/, '');
+      task.extension = extension;
+      task.fileName = `${baseName}.${extension}`;
+      task.localUri = `${this.getBaseDir()}${task.id}_${task.fileName}`;
+      await FileSystem.moveAsync({ from: pathToUri(filePath), to: task.localUri });
+      FileSystem.deleteAsync(workDirUri, { idempotent: true }).catch(() => {});
+
+      let finalBytes = task.receivedBytes;
+      try {
+        const info = await FileSystem.getInfoAsync(task.localUri);
+        if (info.exists && typeof (info as any).size === 'number') finalBytes = (info as any).size;
+      } catch {
+        // Keep the tracked byte count
+      }
+      this.completeTask(task, finalBytes);
+    } finally {
+      this.resolveAborts.delete(task.id);
+    }
+  }
+
+  /** Marks a finished task completed, saves it to the gallery if asked, and moves the queue on. */
+  private completeTask(task: MobileDownloadTask, finalBytes: number) {
+    if (finalBytes <= 0 && task.totalBytes > 0) finalBytes = task.totalBytes;
+    task.status = 'completed';
+    task.stage = undefined;
+    task.progress = 1;
+    task.receivedBytes = finalBytes;
+    if (!task.totalBytes || task.totalBytes <= 0 || finalBytes > task.totalBytes) {
+      task.totalBytes = finalBytes;
+    }
+    task.speed = 0;
+    task.eta = 0;
+    task.activeConnections = 0;
+    task.completedAt = Date.now();
+    task.resumeData = undefined;
+    this.resumables.delete(task.id);
+    this.speedTracking.delete(task.id);
+    this.lastProgressNotifyTime.delete(task.id);
+
+    // Auto-save to Media Library if configured in settings
+    const settings = mobileSettingsManager.getSettings();
+    if (settings.autoSaveToLibrary && (task.category === 'video' || task.category === 'images')) {
+      this.saveToMediaLibrary(task.id).catch(() => {});
+    }
+
+    this.notifyTasks();
+    this.persistTasksImmediately();
+    notificationService.notifyDownloadCompleted(task).catch(() => {});
+    const finishedQueue = this.queues.get(task.queueId);
+    if (finishedQueue?.enabled && finishedQueue.afterQueue === 'stopQueue') {
+      const hasPendingInQueue = Array.from(this.tasks.values()).some(
+        (t) => t.queueId === finishedQueue.id && (t.status === 'queued' || t.status === 'downloading')
+      );
+      if (!hasPendingInQueue) {
+        finishedQueue.enabled = false;
+        this.notifyQueues();
+        this.persistQueuesImmediately();
+      }
+    }
+    this.pumpQueues();
   }
 
   public refresh() {
@@ -918,6 +1006,9 @@ class MobileDownloadManager {
           await FileSystem.deleteAsync(task.localUri);
         }
       } catch {}
+      if (task.engine === 'ytdlp') {
+        FileSystem.deleteAsync(this.ytdlpWorkDir(id), { idempotent: true }).catch(() => {});
+      }
       this.tasks.delete(id);
       this.speedTracking.delete(id);
       this.lastProgressNotifyTime.delete(id);

@@ -23,6 +23,7 @@
     "app/**/*",
     "components/**/*",
     "services/**/*",
-    "hooks/**/*"
+    "hooks/**/*",
+    "modules/**/*.ts"
   ]
 }
