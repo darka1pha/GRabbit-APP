@@ -16,10 +16,12 @@
     "build:desktop:dir": "pnpm --filter grabbit-desktop dist:dir",
     "build:mobile:assets": "pnpm --filter @grabbit/mobile build:assets",
     "build:mobile:export": "pnpm --filter @grabbit/mobile export",
-    "build:extension": "pnpm --filter @grabbit/extension build"
+    "build:extension": "pnpm --filter @grabbit/extension build",
+    "icons": "node scripts/make-icons.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@resvg/resvg-js": "^2.6.2",
     "@vitest/coverage-v8": "5.1.1",
     "eslint": "^10.15.0",
     "eslint-plugin-react-hooks": "^7.1.1",

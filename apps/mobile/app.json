@@ -10,7 +10,7 @@
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0f172a"
+      "backgroundColor": "#2e1065"
     },
     "ios": {
       "supportsTablet": true,
@@ -23,7 +23,9 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0f172a"
+        "backgroundImage": "./assets/adaptive-icon-background.png",
+        "monochromeImage": "./assets/monochrome-icon.png",
+        "backgroundColor": "#6d28d9"
       },
       "package": "com.grabbit.mobile",
       "permissions": [
@@ -62,6 +64,13 @@
         }
       ],
       "./plugins/withAndroidFixes",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#7c3aed"
+        }
+      ],
       "expo-asset",
       "expo-font",
       [
