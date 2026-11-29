@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!--
+    GRabbit app icon: master source for every icon in the repo.
+    Regenerate all PNG/ICO assets with `pnpm icons` (scripts/make-icons.mjs).
+    The generator reads three parts by id: #bg (gradient), #tile and #mark,
+    so keep those ids when editing. #mark must stay a single-colour group:
+    the notification and monochrome icons reuse it as a silhouette.
+  -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a855f7"/>
+      <stop offset="1" stop-color="#5b21b6"/>
+    </linearGradient>
+  </defs>
+  <rect id="tile" width="100" height="100" rx="22" fill="url(#bg)"/>
+  <g id="mark" fill="#f8fafc" fill-rule="evenodd">
+    <path d="M67 35 L32 5 L40 20 C46 27 53 31.5 60 34 Z"/>
+    <path d="M63 37.5 L12 15 L20 27 C30 34 42 37.5 54 38.6 Z"/>
+    <path d="M89 61 L72 45 L58 40 C44 40 30 44 17 50 C35 56 47 70 51 91 C56 81 59.5 73 60 66.5 L66 68.5 C75 69 83 66 89 61 Z M63 50 L79 56.5 L66.5 56.5 Z"/>
+    <path d="M10 63.5 L29.9 60.7 L33.2 63.6 Z"/>
+    <path d="M14 75.5 L37.9 68.8 L40.8 73 Z"/>
+  </g>
+</svg>
