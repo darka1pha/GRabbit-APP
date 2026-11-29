@@ -325,7 +325,7 @@ describe('Mobile App Desktop Feature Parity', () => {
       expect(resolverPool.getOrdered('twitter', mirrors)).toEqual(mirrors);
     });
 
-    it('produces actionable error directing users to pair with desktop when resolver fails', async () => {
+    it('reports a plain stream error without asking for the desktop when the resolver fails', async () => {
       // Ensure desktop bridge is disabled for this test to test standalone failure message
       mobileSettingsManager.updateSettings({
         desktopBridge: {
@@ -352,7 +352,7 @@ describe('Mobile App Desktop Feature Parity', () => {
               label: '1080p',
             }
           )
-        ).rejects.toThrow(/Resolver unavailable — pair with desktop/i);
+        ).rejects.toThrow(/^Could not extract a direct media stream from /);
       } finally {
         fetchSpy.mockRestore();
       }

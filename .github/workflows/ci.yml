@@ -95,7 +95,7 @@ jobs:
         shell: bash
         run: node scripts/coverage-summary.mjs >> "$GITHUB_STEP_SUMMARY"
 
-  # Catches native-config and bundling breakage before release day, without a full Gradle build
+  # Catches native-config, native-module and bundling breakage before release day, without a full APK build
   mobile:
     name: Mobile prebuild & bundle (Android)
     runs-on: ubuntu-latest
@@ -121,6 +121,20 @@ jobs:
 
       - name: Check release signing was wired in
         run: grep -q "GRABBIT_UPLOAD_STORE_FILE" apps/mobile/android/app/build.gradle
+
+      - name: Set up Java (for the native module compile check)
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      # The on-device yt-dlp module is Kotlin: compile just it, so API mistakes fail here rather
+      # than in the release build, without paying for a full APK build on every push
+      - name: Compile the on-device yt-dlp native module
+        working-directory: apps/mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :grabbit-ytdlp:compileDebugKotlin --no-daemon
 
       - name: Bundle JavaScript
         run: pnpm --filter @grabbit/mobile exec expo export --platform android --output-dir dist-ci

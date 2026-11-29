@@ -1,6 +1,9 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { RecognizedTrack } from '@grabbit/types';
+import { parseShazamTrack } from '@grabbit/core';
+import { createShazamSignatures, queryShazam } from '@grabbit/core/media/shazam-signature';
 import { mobileSettingsManager } from './settings-manager';
+import { onDeviceYtDlp } from './ytdlp';
 
 export interface RecognitionHistoryItem extends RecognizedTrack {
   id: string;
@@ -63,10 +66,52 @@ class MobileRecognizerService {
   /**
    * Recognize a track from a URL (e.g. YouTube clip, TikTok audio, direct audio stream, or query)
    */
+  /**
+   * Real acoustic fingerprinting on the phone: decode a sample with the on-device FFmpeg, build
+   * Shazam signatures in JS (@grabbit/core) and send only those to Shazam. Tries a few positions.
+   * Returns undefined when on-device recognition is not available here.
+   */
+  private async recognizeOnDevice(
+    source: { url: string } | { fileUri: string },
+    signal?: AbortSignal
+  ): Promise<RecognizedTrack | null | undefined> {
+    if (!onDeviceYtDlp.isAvailable()) return undefined;
+    const pcm = await onDeviceYtDlp.extractPcm(source, { startSeconds: 0, durationSeconds: 60, signal });
+    if (pcm.length < 16000 * 3) return null; // under 3 seconds of audio
+    const signatures = createShazamSignatures(pcm, 12, 4);
+    // Like the desktop: start in the middle of the sample, where songs are rarely silent
+    const order = signatures.slice(Math.floor(signatures.length / 2)).concat(signatures.slice(0, Math.floor(signatures.length / 2)));
+    for (const signature of order.slice(0, 5)) {
+      if (signal?.aborted) return null;
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const result = await queryShazam(signature, { timezone, signal }).catch(() => null);
+      const track = result ? parseShazamTrack(result) : null;
+      if (track) {
+        this.addToHistory(track);
+        return track;
+      }
+    }
+    return null;
+  }
+
   async recognizeFromUrl(url: string, signal?: AbortSignal): Promise<RecognizedTrack | null> {
     const settings = mobileSettingsManager.getSettings();
 
-    // 1. If Desktop RPC Bridge is enabled, try delegating to Desktop's Shazam & yt-dlp recognizer
+    // 1. On-device fingerprinting for links (http/https only; plain text goes to the search below)
+    if (/^https?:\/\//i.test(url.trim())) {
+      try {
+        const track = await this.recognizeOnDevice({ url: url.trim() }, signal);
+        if (track !== undefined) {
+          if (track) return track;
+          if (!settings.desktopBridge.enabled) return null;
+        }
+      } catch (err) {
+        if (signal?.aborted) return null;
+        console.warn('On-device recognition failed, falling back:', err);
+      }
+    }
+
+    // 2. If Desktop RPC Bridge is enabled, try delegating to Desktop's Shazam & yt-dlp recognizer
     if (settings.desktopBridge.enabled && settings.desktopBridge.host) {
       try {
         const rpcUrl = `http://${settings.desktopBridge.host}:${settings.desktopBridge.port}/media/recognize`;
@@ -91,7 +136,8 @@ class MobileRecognizerService {
       }
     }
 
-    // 2. Standalone cloud / online recognition via iTunes & OEmbed lookup
+    // 3. Last resort (iOS, web, older builds): look the title up on iTunes. This is a text search
+    //    on the link's title or file name, not audio recognition.
     try {
       const trimmed = url.trim();
       let query = trimmed;
@@ -153,6 +199,13 @@ class MobileRecognizerService {
    * Recognize a track from a local audio file
    */
   async recognizeFromFile(fileUri: string, signal?: AbortSignal): Promise<RecognizedTrack | null> {
+    try {
+      const track = await this.recognizeOnDevice({ fileUri }, signal);
+      if (track !== undefined) return track;
+    } catch (err) {
+      if (signal?.aborted) return null;
+      console.warn('On-device file recognition failed, falling back to a title search:', err);
+    }
     const filename = fileUri.split('/').pop()?.split('?')[0] || 'Unknown';
     const cleanName = filename.replace(/\.(mp3|m4a|wav|flac|ogg|mp4|webm)$/i, '').replace(/[-_+]/g, ' ');
     return this.recognizeFromUrl(cleanName, signal);

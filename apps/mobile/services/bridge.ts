@@ -16,6 +16,7 @@ import {
   parseTrackPage,
 } from '@grabbit/core';
 import { DesktopRpcClient, GrabbitApiClient } from '@grabbit/api';
+import { onDeviceYtDlp, YtDlpError } from './ytdlp';
 import { mobileSettingsManager } from './settings-manager';
 
 /**
@@ -335,14 +336,28 @@ export class MobileBridgeService {
 
   /**
    * Resolve platform metadata for a given URL.
-   * 1. Tries paired Desktop RPC Bridge if enabled in Settings
-   * 2. Tries remote API service if configured
-   * 3. Falls back to standalone on-device stream & metadata extractors
+   * 1. On-device yt-dlp (Android builds), the same extractor the desktop uses
+   * 2. Paired Desktop RPC Bridge, if enabled in Settings
+   * 3. Remote API service, if configured
+   * 4. Lightweight JS extractors (iOS, web, or when everything above failed)
    */
   async resolveMetadata(targetUrl: string, signal?: AbortSignal): Promise<PlatformMetadata> {
     const { normalizedUrl, platform } = parsePlatformUrl(targetUrl);
 
-    // 1. Check Desktop RPC Bridge first
+    // 1. On-device yt-dlp. Spotify is DRM protected: its metadata comes from the JS resolver and
+    //    the download itself goes through yt-dlp's YouTube search (see download-manager).
+    let onDeviceError: unknown;
+    if (platform !== 'spotify' && onDeviceYtDlp.isAvailable()) {
+      try {
+        return await onDeviceYtDlp.resolveMetadata(normalizedUrl, platform, signal);
+      } catch (err) {
+        if (err instanceof YtDlpError && err.kind === 'canceled') throw err;
+        onDeviceError = err;
+        console.warn('On-device yt-dlp could not resolve this link, trying fallbacks:', err);
+      }
+    }
+
+    // 2. Desktop RPC Bridge
     const { desktopBridge } = mobileSettingsManager.getSettings();
     if (desktopBridge.enabled && desktopBridge.host) {
       try {
@@ -372,7 +387,7 @@ export class MobileBridgeService {
       }
     }
 
-    // 2. If explicit API client is configured, use remote API
+    // 3. If explicit API client is configured, use remote API
     if (this.apiClient) {
       try {
         return await this.apiClient.resolveMetadata({ url: normalizedUrl, signal });
@@ -381,12 +396,14 @@ export class MobileBridgeService {
       }
     }
 
-    // 3. Standalone on-device resolution with real stream extraction
+    // 4. Lightweight JS extractors
     try {
       return await this.resolveStandalone(normalizedUrl, platform, signal);
     } catch (err: any) {
+      // yt-dlp's own reason (private, DRM, unsupported...) is more useful than the fallback's
+      if (onDeviceError instanceof Error) throw onDeviceError;
       throw new Error(
-        `Resolver unavailable — pair with desktop. Standalone extractor could not resolve ${PLATFORM_NAMES[platform] || platform}: ${err?.message || 'Remote mirrors unreachable'}. Connect to GRabbit Desktop in Settings for full yt-dlp extraction.`,
+        `Could not resolve ${PLATFORM_NAMES[platform] || platform}: ${err?.message || 'Remote mirrors unreachable'}.`,
         { cause: err }
       );
     }
@@ -470,9 +487,7 @@ export class MobileBridgeService {
       return { streamUrl: url };
     }
 
-    throw new Error(
-      `Resolver unavailable — pair with desktop. Could not extract a direct media stream from ${PLATFORM_NAMES[platform] || platform}. Connect to GRabbit Desktop RPC Bridge in Settings for full yt-dlp extraction.`
-    );
+    throw new Error(`Could not extract a direct media stream from ${PLATFORM_NAMES[platform] || platform}.`);
   }
 
   /**

@@ -1,0 +1,25 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.grabbitytdlp'
+version = '1.0.0'
+
+// yt-dlp (with a bundled Python runtime) and FFmpeg for Android, so the app can extract,
+// download, merge and fingerprint media without the desktop app.
+def youtubedlAndroid = '0.18.1'
+
+android {
+  namespace "expo.modules.grabbitytdlp"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  implementation "io.github.junkfood02.youtubedl-android:library:${youtubedlAndroid}"
+  implementation "io.github.junkfood02.youtubedl-android:ffmpeg:${youtubedlAndroid}"
+  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+}

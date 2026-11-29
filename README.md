@@ -42,7 +42,7 @@ All official builds are compiled automatically via GitHub Actions and published 
 | **🎬 4K / 8K Social Media Grabber** | Powered by pre-bundled `yt-dlp` and `FFmpeg`. Grab video and MP3/M4A audio from **YouTube** (videos, Shorts, playlists), **Instagram** (Reels, posts), **TikTok** (watermark-free), **Spotify**, **SoundCloud**, and **X / Twitter**. |
 | **🎵 Built-In Shazam Song Recognition** | Identify unknown songs from any social media link or local video/audio file using acoustic fingerprinting—complete with cover art and 1-click *Find & Download*. |
 | **🧩 Chrome / Edge / Brave Extension** | Automatically intercepts browser file downloads, injects a floating **Download with GRabbit** button onto web videos, and forwards session cookies over `127.0.0.1:31542`. |
-| **📱 Native Android Companion** | Share links directly from YouTube, Instagram, or TikTok via the **Android Share Sheet → GRabbit**, play media offline, save to Gallery, or forward downloads to your Desktop over Wi-Fi. |
+| **📱 Standalone Android App** | Runs `yt-dlp`, `FFmpeg` and Shazam fingerprinting on the phone itself, so it needs no PC. Share links from YouTube, Instagram, or TikTok via the **Android Share Sheet → GRabbit**, pick any quality up to 4K, play media offline, save to Gallery, or optionally forward downloads to your Desktop over Wi-Fi. |
 | **🗂️ Smart Queues & Night Scheduler** | Organize tasks into custom queues, auto-sort into category subfolders, schedule start/stop hours, verify MD5/SHA-256 checksums, and trigger post-queue Sleep/Shutdown actions. |
 
 ---
