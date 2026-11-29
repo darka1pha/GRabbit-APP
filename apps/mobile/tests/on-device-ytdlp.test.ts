@@ -111,8 +111,20 @@ beforeEach(() => {
   native.execute.mockReset();
   native.cancel.mockClear();
   native.ffmpeg.mockReset();
+  native.ffmpeg.mockResolvedValue({ exitCode: 0, err: '' });
   native.listeners.clear();
 });
+
+/** Restarts the service as if on a fresh launch, with FFmpeg working or not. */
+async function relaunch(ffmpegStarts: boolean) {
+  (onDeviceYtDlp as unknown as { initPromise: Promise<string> | null }).initPromise = null;
+  native.ffmpeg.mockResolvedValueOnce(
+    ffmpegStarts
+      ? { exitCode: 0, err: '' }
+      : { exitCode: 1, err: 'CANNOT LINK EXECUTABLE: program alignment (4096) cannot be smaller than system page size (16384)' }
+  );
+  await onDeviceYtDlp.ready();
+}
 
 describe('On-device yt-dlp (no desktop needed)', () => {
   it('is available when the native module is present', () => {
@@ -222,6 +234,54 @@ describe('On-device yt-dlp (no desktop needed)', () => {
     abort.abort();
     await expect(run).rejects.toBeInstanceOf(YtDlpError);
     expect(native.cancel).toHaveBeenCalledWith('t3');
+  });
+});
+
+describe('Phones where the bundled FFmpeg does not start (16 KB pages)', () => {
+  it('probes FFmpeg once at startup', async () => {
+    await relaunch(true);
+    expect(native.ffmpeg).toHaveBeenCalledWith(['-hide_banner', '-version']);
+    expect(onDeviceYtDlp.hasFfmpeg()).toBe(true);
+  });
+
+  it('offers only qualities that need no merging or conversion', async () => {
+    await relaunch(false);
+    expect(onDeviceYtDlp.hasFfmpeg()).toBe(false);
+    native.execute.mockResolvedValue({ exitCode: 0, out: VIDEO_JSON, err: '' });
+    const meta = await onDeviceYtDlp.resolveMetadata('https://www.youtube.com/watch?v=abc123', 'youtube');
+    const ids = meta.items[0].availableOptions.map((o) => o.qualityId);
+    // 720p (format 22) is the only video with sound; m4a is the only audio that needs no conversion
+    expect(ids).toEqual(['m4a', '720p']);
+    await relaunch(true);
+  });
+
+  it('downloads a single file without merging, conversion or fixups', async () => {
+    await relaunch(false);
+    fakeDownload();
+    await onDeviceYtDlp.download({
+      url: 'https://www.youtube.com/watch?v=abc123',
+      platform: 'youtube',
+      format: 'video',
+      qualityId: '720p',
+      workDir: '/data/user/0/app/files/w3/',
+      processId: 't4',
+    });
+    const args = native.execute.mock.calls[0][2];
+    expect(args[args.indexOf('-f') + 1]).toBe(
+      'best[height<=720][vcodec!=none][acodec!=none][ext=mp4]/best[height<=720][vcodec!=none][acodec!=none]/best[height<=720]/best'
+    );
+    expect(args).toEqual(expect.arrayContaining(['--fixup', 'never']));
+    expect(args).not.toContain('--merge-output-format');
+    expect(args).not.toContain('--embed-thumbnail');
+    await relaunch(true);
+  });
+
+  it('skips on-device recognition instead of failing', async () => {
+    await relaunch(false);
+    native.ffmpeg.mockClear();
+    await expect(onDeviceYtDlp.extractPcm({ url: 'https://www.tiktok.com/@a/video/1' })).rejects.toThrow(/FFmpeg does not work/);
+    expect(native.execute).not.toHaveBeenCalled();
+    await relaunch(true);
   });
 });
 

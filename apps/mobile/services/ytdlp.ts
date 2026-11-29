@@ -82,6 +82,8 @@ function errorFromStderr(stderr: string): YtDlpError {
 class OnDeviceYtDlp {
   private initPromise: Promise<string> | null = null;
   private runCounter = 0;
+  /** Whether the bundled FFmpeg starts on this device; unknown until ready() resolved. */
+  private ffmpegWorks: boolean | null = null;
 
   private native(): GrabbitYtDlpNative {
     const mod = getGrabbitYtDlp();
@@ -99,7 +101,8 @@ class OnDeviceYtDlp {
     if (!this.initPromise) {
       this.initPromise = this.native()
         .initialize()
-        .then((version) => {
+        .then(async (version) => {
+          this.ffmpegWorks = await this.probeFfmpeg();
           void this.updateIfDue();
           return version;
         })
@@ -109,6 +112,31 @@ class OnDeviceYtDlp {
         });
     }
     return this.initPromise;
+  }
+
+  /**
+   * The published FFmpeg package does not start everywhere: on devices with 16 KB memory pages
+   * some of its bundled libraries cannot be loaded (yausername/youtubedl-android#365). Check once,
+   * so downloads can avoid FFmpeg there instead of failing at the merge step.
+   */
+  private async probeFfmpeg(): Promise<boolean> {
+    try {
+      const res = await this.native().ffmpeg(['-hide_banner', '-version']);
+      if (res.exitCode === 0) return true;
+      console.warn('Bundled FFmpeg does not start on this device; downloading without it:', res.err);
+      return false;
+    } catch (err) {
+      console.warn('Bundled FFmpeg does not start on this device; downloading without it:', err);
+      return false;
+    }
+  }
+
+  /**
+   * Whether FFmpeg (merging, conversion, audio decoding for recognition) works here. Only
+   * meaningful after ready(); before that it answers true.
+   */
+  hasFfmpeg(): boolean {
+    return this.ffmpegWorks !== false;
   }
 
   /** Sites change often, so yt-dlp checks for a new release at most once a day. */
@@ -166,9 +194,10 @@ class OnDeviceYtDlp {
     const out = await this.run(url, ['--dump-json', '--no-playlist', '--no-warnings'], { signal });
     const raw = parseMetadataOutput(out);
     const audioOnly = platform === 'soundcloud';
+    const withoutFfmpeg = !this.hasFfmpeg();
     const availableOptions: MediaOption[] = audioOnly
-      ? audioOptions(raw.filesize || raw.filesize_approx)
-      : extractMediaOptionsFromFormats(raw, { includeAudio: true, fallbackStandardQualities: false });
+      ? audioOptions(raw.filesize || raw.filesize_approx).filter((o) => !withoutFfmpeg || o.isOriginalQuality)
+      : extractMediaOptionsFromFormats(raw, { includeAudio: true, fallbackStandardQualities: false, withoutFfmpeg });
     const title = raw.title || 'Media';
     const author = raw.uploader || raw.channel;
     return {
@@ -204,7 +233,11 @@ class OnDeviceYtDlp {
     );
     const header = parsePlaylistHeader(out);
     const entries = parseFlatEntries(out);
-    const options = platform === 'soundcloud' ? audioOptions() : standardMediaOptions();
+    const withoutFfmpeg = !this.hasFfmpeg();
+    const options = (platform === 'soundcloud' ? audioOptions() : standardMediaOptions()).filter(
+      // Without FFmpeg: original audio, and video up to 720p (where sites still offer files with sound)
+      (o) => !withoutFfmpeg || o.isOriginalQuality || (o.format === 'video' && parseInt(o.qualityId, 10) <= 720)
+    );
     return {
       platform,
       url,
@@ -251,10 +284,12 @@ class OnDeviceYtDlp {
     const dir = uriToPath(workDirUri);
     const pathFile = `${dir}.grabbit-filepath.txt`;
 
+    await this.ready();
     const { formatSelector, args } = buildFormatArgs({
       format: options.format,
       qualityId: options.qualityId,
       speedLimitBytesPerSec: options.speedLimitBytesPerSec,
+      withoutFfmpeg: !this.hasFfmpeg(),
     });
 
     // Spotify audio is DRM protected; like the desktop, download the matching YouTube audio
@@ -314,6 +349,7 @@ class OnDeviceYtDlp {
     options: { startSeconds?: number; durationSeconds?: number; signal?: AbortSignal } = {}
   ): Promise<Int16Array> {
     await this.ready();
+    if (!this.hasFfmpeg()) throw new YtDlpError('FFmpeg does not work on this device, so audio cannot be decoded', 'other');
     const tmpUri = `${FileSystem.cacheDirectory}recognize-${Date.now()}/`;
     await FileSystem.makeDirectoryAsync(tmpUri, { intermediates: true });
     const tmp = uriToPath(tmpUri);

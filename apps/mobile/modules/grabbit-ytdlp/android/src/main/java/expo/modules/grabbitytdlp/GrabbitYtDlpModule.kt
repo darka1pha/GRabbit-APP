@@ -38,7 +38,28 @@ class GrabbitYtDlpModule : Module() {
       if (initialized) return
       YoutubeDL.getInstance().init(context)
       FFmpeg.getInstance().init(context)
+      patchFfmpegRuntime(context)
       initialized = true
+    }
+  }
+
+  /**
+   * ffmpeg:0.18.1 ships librubberband.so without the libc++_shared.so it links against
+   * (yausername/youtubedl-android#369), so FFmpeg cannot start. React Native apps already carry
+   * that library in nativeLibraryDir: copy it next to FFmpeg's libraries, which are on the
+   * LD_LIBRARY_PATH both yt-dlp and our direct FFmpeg calls use. Re-run after every init,
+   * because FFmpeg.init re-extracts its folder when the package changes.
+   */
+  private fun patchFfmpegRuntime(ctx: Context) {
+    try {
+      val libDir = File(ctx.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/lib")
+      val target = File(libDir, "libc++_shared.so")
+      val source = File(ctx.applicationInfo.nativeLibraryDir, "libc++_shared.so")
+      if (libDir.isDirectory && source.exists() && (!target.exists() || target.length() != source.length())) {
+        source.copyTo(target, overwrite = true)
+      }
+    } catch (e: Throwable) {
+      // FFmpeg then fails its probe and the app downloads without it
     }
   }
 

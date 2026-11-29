@@ -12,10 +12,19 @@ import type { YtDlpMetadata } from './ytdlp';
 /** Quality options for one item, from the formats in its `--dump-json` output. */
 export function extractMediaOptionsFromFormats(
   raw: YtDlpMetadata,
-  options?: { includeAudio?: boolean; fallbackStandardQualities?: boolean }
+  options?: {
+    includeAudio?: boolean;
+    fallbackStandardQualities?: boolean;
+    /**
+     * Without a working FFmpeg nothing can be merged or converted: offer only videos that
+     * already carry sound and the original audio stream.
+     */
+    withoutFfmpeg?: boolean;
+  }
 ): MediaOption[] {
   const includeAudio = options?.includeAudio ?? true;
   const fallbackStandard = options?.fallbackStandardQualities ?? false;
+  const withoutFfmpeg = options?.withoutFfmpeg ?? false;
   const result: MediaOption[] = [];
   const sizeOf = (f: { filesize?: number; filesize_approx?: number; tbr?: number }) =>
     f.filesize || f.filesize_approx || (f.tbr && raw.duration ? Math.round(((f.tbr * 1000) / 8) * raw.duration) : 0);
@@ -25,11 +34,15 @@ export function extractMediaOptionsFromFormats(
     if (f.vcodec === 'none' && f.acodec && f.acodec !== 'none') bestAudioBytes = Math.max(bestAudioBytes, sizeOf(f));
   }
 
-  if (includeAudio) result.push(...audioOptions(bestAudioBytes || undefined));
+  if (includeAudio) {
+    const audio = audioOptions(bestAudioBytes || undefined);
+    result.push(...(withoutFfmpeg ? audio.filter((o) => o.isOriginalQuality) : audio));
+  }
 
   const heightSize = new Map<number, number>();
   for (const f of raw.formats ?? []) {
-    if (f.height && f.height >= 144 && f.vcodec && f.vcodec !== 'none') {
+    const hasAudio = !!f.acodec && f.acodec !== 'none';
+    if (f.height && f.height >= 144 && f.vcodec && f.vcodec !== 'none' && (!withoutFfmpeg || hasAudio)) {
       heightSize.set(f.height, Math.max(heightSize.get(f.height) ?? 0, sizeOf(f)));
     }
   }
@@ -40,7 +53,7 @@ export function extractMediaOptionsFromFormats(
       qualityId: `${h}p`,
       label: formatResolutionLabel(h),
       extension: 'mp4',
-      estimatedSizeBytes: videoBytes > 0 ? videoBytes + bestAudioBytes : undefined,
+      estimatedSizeBytes: videoBytes > 0 ? (withoutFfmpeg ? videoBytes : videoBytes + bestAudioBytes) : undefined,
     });
   }
 
@@ -69,6 +82,30 @@ export interface FormatChoice {
   subtitles?: boolean;
   subtitleLang?: string;
   sponsorBlock?: boolean;
+  /**
+   * No working FFmpeg: pick single files that need no merging, conversion or embedding (time
+   * ranges, subtitles embedding and SponsorBlock cutting are skipped too, as they need FFmpeg).
+   */
+  withoutFfmpeg?: boolean;
+}
+
+/** Format selector and arguments for downloads that must not touch FFmpeg. */
+function buildFfmpegFreeArgs(request: FormatChoice): { formatSelector: string; args: string[]; ext: string } {
+  const args = ['--fixup', 'never'];
+  if (request.speedLimitBytesPerSec && request.speedLimitBytesPerSec > 0) {
+    args.push('--limit-rate', String(Math.round(request.speedLimitBytesPerSec)));
+  }
+  if (request.format === 'audio') {
+    return { ext: 'm4a', formatSelector: 'bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best', args };
+  }
+  const height = parseInt(request.qualityId, 10);
+  const cap = request.qualityId.endsWith('p') && !isNaN(height) ? `[height<=${height}]` : '';
+  return {
+    ext: 'mp4',
+    // A single file that already has both video and sound, mp4 preferred
+    formatSelector: `best${cap}[vcodec!=none][acodec!=none][ext=mp4]/best${cap}[vcodec!=none][acodec!=none]/best${cap}/best`,
+    args,
+  };
 }
 
 /** Sanitize a user-supplied subtitle language selector (e.g. "en,fa" or "en.*"). */
@@ -79,6 +116,7 @@ function sanitizeSubLangs(raw?: string): string {
 
 /** yt-dlp arguments + format selector for an audio/video choice. */
 export function buildFormatArgs(request: FormatChoice): { formatSelector: string; args: string[]; ext: string } {
+  if (request.withoutFfmpeg) return buildFfmpegFreeArgs(request);
   const sharedExtra: string[] = [];
   if (request.embedChapters) {
     sharedExtra.push('--embed-chapters');
