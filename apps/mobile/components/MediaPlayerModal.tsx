@@ -10,9 +10,13 @@ import {
   Dimensions,
   Image,
   Share,
+  Platform,
   LayoutChangeEvent,
   GestureResponderEvent,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as IntentLauncher from 'expo-intent-launcher';
 import { useEventListener } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
@@ -52,6 +56,7 @@ export function MediaPlayerModal({
 }: MediaPlayerModalProps) {
   const { colors } = useTheme();
   const { t, isRtl } = useI18n();
+  const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [trackWidth, setTrackWidth] = useState(width - 40);
@@ -159,6 +164,29 @@ export function MediaPlayerModal({
   const handleShare = async () => {
     if (!source) return;
     try {
+      if (Platform.OS === 'android' && source.uri.startsWith('file://')) {
+        const contentUri = await FileSystem.getContentUriAsync(source.uri);
+        const ext = source.uri.split('?')[0].split('.').pop()?.toLowerCase() || '';
+        const mimeMap: Record<string, string> = {
+          mp4: 'video/mp4',
+          webm: 'video/webm',
+          mkv: 'video/x-matroska',
+          mov: 'video/quicktime',
+          mp3: 'audio/mpeg',
+          m4a: 'audio/mp4',
+          flac: 'audio/flac',
+          wav: 'audio/wav',
+          ogg: 'audio/ogg',
+          opus: 'audio/opus',
+        };
+        const mimeType = mimeMap[ext] || (source.isVideo ? 'video/*' : 'audio/*');
+        await IntentLauncher.startActivityAsync('android.intent.action.SEND', {
+          extra: { 'android.intent.extra.STREAM': contentUri },
+          flags: 1, // Intent.FLAG_GRANT_READ_URI_PERMISSION
+          type: mimeType,
+        });
+        return;
+      }
       await Share.share({
         title: source.title,
         message: `${source.title}\n${source.uri}`,
@@ -182,7 +210,15 @@ export function MediaPlayerModal({
     >
       <View style={styles.container}>
         {/* Top App Bar */}
-        <View style={[styles.topBar, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+        <View
+          style={[
+            styles.topBar,
+            {
+              flexDirection: isRtl ? 'row-reverse' : 'row',
+              paddingTop: Math.max(insets.top + 8, 20),
+            },
+          ]}
+        >
           <TouchableOpacity
             onPress={handleClose}
             style={styles.iconBtn}
@@ -270,7 +306,12 @@ export function MediaPlayerModal({
         </View>
 
         {/* Controls & Interactive Seekable Scrubber */}
-        <View style={styles.controlsSection}>
+        <View
+          style={[
+            styles.controlsSection,
+            { paddingBottom: Math.max(insets.bottom + 16, 28) },
+          ]}
+        >
           <View style={styles.progressContainer}>
             <Pressable
               style={styles.scrubberHitArea}

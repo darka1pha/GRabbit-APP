@@ -1,7 +1,6 @@
 export * from './motion';
 export * from './MediaCard';
 export * from './MediaPlayerModal';
-export * from './OptionSelectorModal';
 export * from './SegmentInspectorModal';
 export * from './QueueConfigModal';
 export * from './AddDownloadModal';

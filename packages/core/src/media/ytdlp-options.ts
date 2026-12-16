@@ -186,7 +186,6 @@ export function buildFormatArgs(request: FormatChoice): { formatSelector: string
  * Each progress line carries PROGRESS_MARK and is read by `parseProgressLine`.
  */
 export function downloadArgs(options: {
-  url: string;
   formatSelector?: string;
   outputTemplate: string;
   pathFile: string;

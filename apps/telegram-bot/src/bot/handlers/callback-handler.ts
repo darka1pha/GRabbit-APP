@@ -1,5 +1,5 @@
 import { BotContext } from '../context.js';
-import { SupportedLocale, MediaFormat } from '../../config/constants.js';
+import { SupportedLocale, MediaFormat, MEDIA_FORMATS } from '../../config/constants.js';
 import { UserRepository } from '../../database/repositories/user-repository.js';
 import { JobRepository } from '../../database/repositories/job-repository.js';
 import { MediaCacheRepository } from '../../database/repositories/media-cache-repository.js';
@@ -24,7 +24,13 @@ import { buildFormatPickerView } from './url-handler.js';
 import { assertCanStartJob, enqueueDownload, newJobId } from './enqueue.js';
 import { handleCollectionCallback } from './collection-view.js';
 import { DefaultFormatPreference } from '../../core/types/user.js';
-import { YouTubeAdapter, getStandardYouTubeMediaOptions } from '../../platforms/youtube/youtube-adapter.js';
+import {
+  YouTubeAdapter,
+  getStandardYouTubeMediaOptions,
+  isValidSubtitleLang,
+} from '../../platforms/youtube/youtube-adapter.js';
+
+const VALID_MEDIA_FORMATS = new Set<string>(Object.values(MEDIA_FORMATS));
 
 const VALID_FORMAT_PREFS: DefaultFormatPreference[] = [
   'ask',
@@ -344,8 +350,13 @@ export function createCallbackHandler(
     if (data.startsWith('dl:')) {
       const parts = data.split(':');
       const cacheKey = parts[1];
-      const format = parts[2] as MediaFormat;
+      const rawFormat = parts[2];
       const qualityId = parts.slice(3).join(':');
+
+      if (!cacheKey || !rawFormat || !qualityId || !VALID_MEDIA_FORMATS.has(rawFormat)) {
+        return;
+      }
+      const format = rawFormat as MediaFormat;
 
       const cached = await previewCache.getAsync(cacheKey);
       if (!cached) {
@@ -353,8 +364,35 @@ export function createCallbackHandler(
         return;
       }
 
-      const { activeCount, isVip } = await assertCanStartJob(ctx, jobRepo);
       const item = cached.metadata.items[0];
+      if (!item) {
+        await safeEdit(ctx, ctx.t('error-preview-expired'));
+        return;
+      }
+
+      const options = item.availableOptions || [];
+      const hasVideoOptions = options.some((o) => o.format !== 'audio');
+      let isAllowedSubtitles = false;
+      if (format === MEDIA_FORMATS.DOCUMENT && hasVideoOptions) {
+        if (qualityId === 'subtitles') {
+          isAllowedSubtitles = true;
+        } else if (qualityId.startsWith('subtitles:')) {
+          const lang = qualityId.slice('subtitles:'.length);
+          if (isValidSubtitleLang(lang)) {
+            const knownLangs = item.availableSubtitleLangs;
+            isAllowedSubtitles =
+              knownLangs && knownLangs.length > 0 ? knownLangs.includes(lang) : true;
+          }
+        }
+      }
+      const isAllowedOption = options.some(
+        (o) => o.format === format && o.qualityId === qualityId
+      );
+      if (!isAllowedOption && !isAllowedSubtitles) {
+        return;
+      }
+
+      const { activeCount, isVip } = await assertCanStartJob(ctx, jobRepo);
 
       const jobRecord = await enqueueDownload(ctx, jobRepo, {
         platform: cached.metadata.platform,

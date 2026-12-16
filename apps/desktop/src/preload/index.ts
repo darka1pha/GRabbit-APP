@@ -76,6 +76,8 @@ const api: GrabbitApi = {
   media: {
     resolve: (url) => invoke(IPC.mediaResolve, url),
     search: (query, limit) => invoke(IPC.mediaSearch, query, limit),
+    captureCookies: (site) => invoke(IPC.mediaCaptureCookies, site),
+    clearBuiltInCookies: () => invoke(IPC.mediaClearBuiltInCookies),
   },
   recognize: {
     file: (path) => invoke(IPC.recognizeFile, path),
@@ -84,14 +86,17 @@ const api: GrabbitApi = {
   tools: {
     info: () => invoke(IPC.toolsInfo),
     updateYtDlp: () => invoke(IPC.toolsUpdateYtDlp),
+    install: (tool) => invoke(IPC.toolsInstall, tool),
   },
   updater: {
+    getStatus: () => invoke(IPC.updaterGetStatus),
     check: () => invoke(IPC.updaterCheck),
     download: () => invoke(IPC.updaterDownload),
     install: () => invoke(IPC.updaterInstall),
     onStatus: (listener) => subscribe(IPC.updaterStatus, listener),
   },
   pill: {
+    show: () => invoke(IPC.pillShow),
     hide: () => invoke(IPC.pillHide),
     submit: (url, action) => invoke(IPC.pillSubmit, url, action),
     onInit: (listener) => subscribe(IPC.pillInit, listener),

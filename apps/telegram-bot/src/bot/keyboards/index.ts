@@ -60,6 +60,7 @@ export function createFormatSelectionKeyboard(options: {
   locale: SupportedLocale;
   jobKey: string; // cache key for url/metadata
   mediaOptions: MediaOption[];
+  subtitleLangs?: string[];
 }): InlineKeyboard {
   const keyboard = new InlineKeyboard();
 
@@ -103,9 +104,22 @@ export function createFormatSelectionKeyboard(options: {
   });
 
   if (videoOptions.length > 0) {
-    keyboard
-      .text(translate(options.locale, 'btn-subtitles'), `dl:${options.jobKey}:document:subtitles`)
-      .row();
+    const subLangs = options.subtitleLangs ?? [];
+    if (subLangs.length > 0) {
+      const preferred = [
+        ...subLangs.filter((l) => l === options.locale || l === 'en' || l === 'fa'),
+        ...subLangs.filter((l) => l !== options.locale && l !== 'en' && l !== 'fa'),
+      ];
+      const uniqueTop = [...new Set(preferred)].slice(0, 4);
+      for (const lang of uniqueTop) {
+        keyboard.text(`📝 ${lang.toUpperCase()}`, `dl:${options.jobKey}:document:subtitles:${lang}`);
+      }
+      keyboard.row();
+    } else {
+      keyboard
+        .text(translate(options.locale, 'btn-subtitles'), `dl:${options.jobKey}:document:subtitles`)
+        .row();
+    }
   }
 
   const cancelLabel = translate(options.locale, 'btn-cancel');

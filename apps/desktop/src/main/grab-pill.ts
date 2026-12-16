@@ -106,7 +106,7 @@ export class GrabPillManager {
     try {
       const raw = await clipboard.readText();
       const clipText = typeof raw === 'string' ? raw.trim() : '';
-      if (/^https?:\/\//i.test(clipText)) {
+      if (/^(https?:\/\/|magnet:\?)/i.test(clipText)) {
         clipboardUrl = clipText;
       }
     } catch {

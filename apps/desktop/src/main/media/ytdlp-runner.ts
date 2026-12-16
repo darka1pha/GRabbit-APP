@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import {
   classifyYtDlpStderr,
   lastErrorLine,
@@ -78,7 +78,9 @@ export class YtDlpRunner {
 
   /** Runs `yt-dlp -U` and returns its output. */
   public async selfUpdate(): Promise<string> {
-    const { stdout, stderr } = await this.runProcess(['-U'], undefined, undefined, false);
+    const cfg = getMediaConfig();
+    const args = cfg.proxy ? ['--proxy', cfg.proxy, '-U'] : ['-U'];
+    const { stdout, stderr } = await this.runProcess(args, undefined, undefined, false);
     return `${stdout}\n${stderr}`.trim();
   }
 
@@ -204,8 +206,24 @@ export class YtDlpRunner {
     const binary = getMediaConfig().ytdlpPath;
     const fullArgs = withBaseArgs ? [...this.baseArgs(), ...args] : args;
 
+    const cleanupRuntimeCookies = () => {
+      for (let i = 0; i < fullArgs.length - 1; i++) {
+        if (fullArgs[i] === '--cookies') {
+          const candidate = fullArgs[i + 1];
+          if (candidate && /^cookies-runtime-[0-9a-f-]+\.txt$/i.test(basename(candidate))) {
+            try {
+              rmSync(candidate, { force: true });
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+    };
+
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
+        cleanupRuntimeCookies();
         reject(new JobCancelledError());
         return;
       }
@@ -223,6 +241,7 @@ export class YtDlpRunner {
       const onAbort = () => {
         isAborted = true;
         killTree(child.pid);
+        cleanupRuntimeCookies();
         reject(new JobCancelledError());
       };
       signal?.addEventListener('abort', onAbort, { once: true });
@@ -249,6 +268,7 @@ export class YtDlpRunner {
 
       child.on('close', (code) => {
         signal?.removeEventListener('abort', onAbort);
+        cleanupRuntimeCookies();
         if (isAborted) return;
         if (code === 0) {
           resolve({ stdout, stderr });
@@ -259,6 +279,7 @@ export class YtDlpRunner {
 
       child.on('error', (err) => {
         signal?.removeEventListener('abort', onAbort);
+        cleanupRuntimeCookies();
         if (isAborted) return;
         logger.error({ err, binary }, 'yt-dlp process spawn error');
         reject(

@@ -19,16 +19,28 @@ export interface OutputEvent {
   line: string;
 }
 
+export interface SharedTextEvent {
+  text: string;
+}
+
 export interface GrabbitYtDlpNative {
   initialize(): Promise<string>;
   update(channel: 'stable' | 'nightly' | 'master'): Promise<'DONE' | 'ALREADY_UP_TO_DATE' | 'UNKNOWN'>;
   execute(processId: string, url: string, args: string[]): Promise<YtDlpExecResult>;
   cancel(processId: string): boolean;
   ffmpeg(args: string[]): Promise<FfmpegResult>;
+  ffmpegWithId?(processId: string, args: string[]): Promise<FfmpegResult>;
+  getInitialSharedText?(): Promise<string | null>;
   addListener(event: 'onOutput', listener: (e: OutputEvent) => void): { remove(): void };
+  addListener(event: 'onSharedText', listener: (e: SharedTextEvent) => void): { remove(): void };
 }
 
 let cached: GrabbitYtDlpNative | null | undefined;
+
+/** @internal Test hook to inject a fake native module in unit tests. */
+export function __setGrabbitYtDlpMock(mod: GrabbitYtDlpNative | null | undefined): void {
+  cached = mod;
+}
 
 export function getGrabbitYtDlp(): GrabbitYtDlpNative | null {
   if (cached !== undefined) return cached;
@@ -43,4 +55,30 @@ export function getGrabbitYtDlp(): GrabbitYtDlpNative | null {
     cached = null;
   }
   return cached;
+}
+
+/** Returns and clears any Android ACTION_SEND text that launched the app, or null if none. */
+export async function getInitialSharedText(): Promise<string | null> {
+  const mod = getGrabbitYtDlp();
+  if (!mod?.getInitialSharedText) return null;
+  try {
+    const text = await mod.getInitialSharedText();
+    return text && text.trim() ? text.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Subscribes to Android ACTION_SEND shared text intents delivered while the app is running. */
+export function addSharedTextListener(cb: (text: string) => void): { remove(): void } {
+  const mod = getGrabbitYtDlp();
+  if (!mod?.addListener) return { remove: () => {} };
+  try {
+    return mod.addListener('onSharedText', (event) => {
+      const text = event?.text?.trim();
+      if (text) cb(text);
+    });
+  } catch {
+    return { remove: () => {} };
+  }
 }

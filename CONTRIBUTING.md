@@ -28,8 +28,8 @@ pnpm test
 # Validate Telegram bot Fluent translations (en.ftl <-> fa.ftl)
 pnpm --filter @grabbit/telegram-bot run validate:translations
 
-# Build browser extension (Chrome -> packages/extension/dist, Firefox -> packages/extension/dist-firefox)
-pnpm build:extension
+# Fetch local binaries (yt-dlp, ffmpeg, ffprobe) for Telegram bot dev
+pnpm --filter @grabbit/telegram-bot run setup:binaries
 ```
 
 ## Pull Request Guidelines

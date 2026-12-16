@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, renameSync } from 'node:fs';
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { shell } from 'electron';
@@ -126,6 +126,7 @@ export class DownloadManager {
   private pendingAfter: AfterQueueAction | null = null;
   /** Finished torrents aria2 is still seeding: item id -> aria2 gid. */
   private seeding = new Map<string, string>();
+  private lastGlobalMaxConcurrent: number | null = null;
 
   constructor(private readonly deps: ManagerDeps) {
     this.activeStore = new JsonStore<DownloadItem[]>(join(deps.dataDir, 'active.json'), 500);
@@ -144,7 +145,7 @@ export class DownloadManager {
         id: 'main',
         name: 'Main Queue',
         enabled: true,
-        maxConcurrent: 2,
+        maxConcurrent: settings.maxConcurrent,
         order: [],
       },
       {
@@ -221,16 +222,35 @@ export class DownloadManager {
       this.order.push(item.id);
     }
 
-    if (hasLegacy && rawItems.length > 0) {
-      this.persistActive();
-      this.persistHistory();
+    if (hasLegacy) {
+      const active = this.order
+        .map((id) => this.items.get(id)!)
+        .filter((it) => it && !TERMINAL_STATUSES.includes(it.status));
+      this.activeStore.saveSync(active);
+      this.historyStore.saveSync(this.getCappedHistory(false));
+      try {
+        renameSync(legacyPath, `${legacyPath}.migrated`);
+      } catch (err) {
+        logger.warn({ err, legacyPath }, 'Could not rename migrated downloads.json');
+      }
     }
+    this.lastGlobalMaxConcurrent = settings.maxConcurrent;
     this.applySettings(settings);
     this.tickTimer = setInterval(() => this.tick(), TICK_MS);
     this.pump();
   }
 
-  public applySettings(_settings: AppSettings): void {
+  public applySettings(settings: AppSettings): void {
+    if (this.lastGlobalMaxConcurrent !== null && settings.maxConcurrent !== this.lastGlobalMaxConcurrent) {
+      this.lastGlobalMaxConcurrent = settings.maxConcurrent;
+      const mainQueue = this.queues.get('main');
+      if (mainQueue && mainQueue.maxConcurrent !== settings.maxConcurrent) {
+        mainQueue.maxConcurrent = settings.maxConcurrent;
+        this.persistQueues();
+      }
+    } else if (this.lastGlobalMaxConcurrent === null) {
+      this.lastGlobalMaxConcurrent = settings.maxConcurrent;
+    }
     this.updateEffectiveSpeedLimit();
     this.pump();
   }
@@ -1172,43 +1192,70 @@ export class DownloadManager {
     const added: DownloadItem[] = [];
 
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      const parsed = JSON.parse(trimmed) as { items?: any[] } | any[];
+      let parsed: { items?: unknown[] } | unknown[];
+      try {
+        parsed = JSON.parse(trimmed) as { items?: unknown[] } | unknown[];
+      } catch {
+        throw new Error('Invalid JSON import payload');
+      }
       const rawItems = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : [];
       const httpReqs: AddHttpDownloadRequest[] = [];
       const mediaReqs: AddMediaDownloadRequest[] = [];
       const torrentReqs: AddTorrentDownloadRequest[] = [];
-      for (const entry of rawItems.slice(0, 1000)) {
-        if (!entry || typeof entry.url !== 'string') continue;
+      const validPlatforms = new Set(['youtube', 'spotify', 'instagram', 'soundcloud', 'tiktok', 'twitter', 'reddit', 'generic']);
+      for (const rawEntry of rawItems.slice(0, 1000)) {
+        if (!rawEntry || typeof rawEntry !== 'object') continue;
+        const entry = rawEntry as Record<string, unknown>;
+        if (typeof entry.url !== 'string' || !entry.url.trim()) continue;
+        const queueId = typeof entry.queueId === 'string' ? entry.queueId : undefined;
         if (entry.kind === 'torrent' || isMagnetLink(entry.url)) {
-          torrentReqs.push({ magnet: entry.url, startPaused: true, queueId: entry.queueId });
-        } else if (entry.kind === 'media' && entry.media) {
+          torrentReqs.push({ magnet: entry.url, startPaused: true, queueId });
+        } else if (entry.kind === 'media' && entry.media && typeof entry.media === 'object') {
+          const media = entry.media as Record<string, unknown>;
+          if (
+            typeof media.platform !== 'string' ||
+            !validPlatforms.has(media.platform) ||
+            typeof media.mediaId !== 'string' ||
+            !media.mediaId.trim() ||
+            (media.format !== 'audio' && media.format !== 'video') ||
+            typeof media.qualityId !== 'string' ||
+            !media.qualityId.trim()
+          ) {
+            continue;
+          }
           mediaReqs.push({
             url: entry.url,
-            platform: entry.media.platform,
-            mediaId: entry.media.mediaId,
-            format: entry.media.format,
-            qualityId: entry.media.qualityId,
-            title: entry.media.title || entry.fileName || 'Media',
-            author: entry.media.author,
-            thumbnailUrl: entry.media.thumbnailUrl,
-            durationSeconds: entry.media.durationSeconds,
-            estimatedSizeBytes: entry.media.estimatedSizeBytes,
-            subtitles: entry.media.subtitles,
-            subtitleLang: entry.media.subtitleLang,
-            embedChapters: entry.media.embedChapters,
-            sponsorBlock: entry.media.sponsorBlock,
-            timeRange: entry.media.timeRange,
+            platform: media.platform as AddMediaDownloadRequest['platform'],
+            mediaId: media.mediaId,
+            format: media.format,
+            qualityId: media.qualityId,
+            title:
+              (typeof media.title === 'string' && media.title.trim()) ||
+              (typeof entry.fileName === 'string' && entry.fileName.trim()) ||
+              'Media',
+            author: typeof media.author === 'string' ? media.author : undefined,
+            thumbnailUrl: typeof media.thumbnailUrl === 'string' ? media.thumbnailUrl : undefined,
+            durationSeconds: typeof media.durationSeconds === 'number' && Number.isFinite(media.durationSeconds) ? media.durationSeconds : undefined,
+            estimatedSizeBytes: typeof media.estimatedSizeBytes === 'number' && Number.isFinite(media.estimatedSizeBytes) ? media.estimatedSizeBytes : undefined,
+            subtitles: typeof media.subtitles === 'boolean' ? media.subtitles : undefined,
+            subtitleLang: typeof media.subtitleLang === 'string' ? media.subtitleLang : undefined,
+            embedChapters: typeof media.embedChapters === 'boolean' ? media.embedChapters : undefined,
+            sponsorBlock: typeof media.sponsorBlock === 'boolean' ? media.sponsorBlock : undefined,
+            timeRange: typeof media.timeRange === 'string' ? media.timeRange : undefined,
             startPaused: true,
-            queueId: entry.queueId,
+            queueId,
           });
         } else if (isHttpUrl(entry.url)) {
           httpReqs.push({
             url: entry.url,
-            fileName: entry.fileName,
-            category: entry.category,
-            checksum: entry.checksum,
+            fileName: typeof entry.fileName === 'string' ? entry.fileName : undefined,
+            category: typeof entry.category === 'string' ? (entry.category as Category) : undefined,
+            checksum:
+              entry.checksum && typeof entry.checksum === 'object'
+                ? (entry.checksum as AddHttpDownloadRequest['checksum'])
+                : undefined,
             startPaused: true,
-            queueId: entry.queueId,
+            queueId,
           });
         }
       }

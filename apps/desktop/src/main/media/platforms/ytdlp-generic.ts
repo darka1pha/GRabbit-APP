@@ -2,7 +2,7 @@ import type { MediaOption, PlatformId, PlatformMetadata } from '../../../shared/
 import { getMediaConfig } from '../config';
 import { YtDlpRunner } from '../ytdlp-runner';
 import type { DownloadRequest, DownloadResult, IPlatformAdapter } from './types';
-import { audioOptions, cookieArgs, extractMediaOptionsFromFormats, ytdlpDownload } from './youtube';
+import { audioOptions, cookieArgs, extractMediaOptionsFromFormats, extractSubtitleLangs, ytdlpDownload } from './youtube';
 
 /**
  * Any site yt-dlp understands: Instagram, TikTok, X, Reddit and the 1000+ sites of its generic extractors.
@@ -27,6 +27,7 @@ export class YtDlpSiteAdapter implements IPlatformAdapter {
       : extractMediaOptionsFromFormats(raw, { includeAudio: true, fallbackStandardQualities: false });
     const title = raw.title || `${this.displayLabel} media`;
     const author = raw.uploader || raw.channel;
+    const availableSubtitleLangs = extractSubtitleLangs(raw);
 
     return {
       platform: this.platformId,
@@ -48,6 +49,7 @@ export class YtDlpSiteAdapter implements IPlatformAdapter {
           isDownloadable: !raw.is_live,
           unavailableReason: raw.is_live ? 'Live streams cannot be downloaded' : undefined,
           availableOptions,
+          ...(availableSubtitleLangs.length > 0 ? { availableSubtitleLangs } : {}),
         },
       ],
     };

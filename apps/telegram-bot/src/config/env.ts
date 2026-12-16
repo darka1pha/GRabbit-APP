@@ -1,7 +1,25 @@
 import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from './constants.js';
+
+const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+
+function envBoolean(defaultValue: boolean) {
+  return z.preprocess((val) => {
+    if (typeof val === 'boolean') return val;
+    if (typeof val === 'string') {
+      const normalized = val.trim().toLowerCase();
+      if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
+      if (normalized === 'false' || normalized === '0' || normalized === 'no' || normalized === '') {
+        return false;
+      }
+    }
+    return val;
+  }, z.boolean().default(defaultValue));
+}
 
 const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
 
@@ -99,7 +117,7 @@ const envSchema = z.object({
   YTDLP_PROXY: z.string().optional(),
   // 'default' lets yt-dlp pick its maintained client set; forcing 'tv' first returns DRM-only formats for many videos
   YTDLP_YOUTUBE_CLIENTS: z.string().default('default'),
-  YTDLP_FORCE_IPV4: z.coerce.boolean().default(true),
+  YTDLP_FORCE_IPV4: envBoolean(true),
   FFMPEG_PATH: z.string().default('ffmpeg'),
   FFPROBE_PATH: z.string().default('ffprobe'),
   SPOTIFY_CLIENT_ID: z.string().optional(),
@@ -109,7 +127,7 @@ const envSchema = z.object({
   TELEGRAM_API_ROOT: z.string().optional(),
   TELEGRAM_API_ID: z.string().optional(),
   TELEGRAM_API_HASH: z.string().optional(),
-  TELEGRAM_LOCAL_FILES: z.coerce.boolean().default(false),
+  TELEGRAM_LOCAL_FILES: envBoolean(false),
   WEBHOOK_URL: z.string().url().optional(),
   WEBHOOK_PORT: z.coerce.number().int().min(0).max(65535).default(0),
   WEBHOOK_SECRET: z.string().optional(),
@@ -135,6 +153,10 @@ export function getConfig(): AppConfig {
 
   parsedConfig = result.data;
   return parsedConfig;
+}
+
+export function resolveTempDir(customDir?: string): string {
+  return resolve(PACKAGE_ROOT, customDir || getConfig().TEMP_DIR);
 }
 
 export function resetConfigForTesting(): void {

@@ -90,10 +90,12 @@ function SidebarStatus({ rpcEnabled, rpcPort, onOpen }: { rpcEnabled: boolean; r
           <ProgressBar value={percent ?? 0} indeterminate={!percent} />
         </div>
       )}
-      <div className="sidebar-status-meta">
-        <span className={`rpc-dot ${rpcEnabled ? 'on' : 'off'}`} />
-        <span>{rpcEnabled ? `${t('status.rpcBridge')} :${rpcPort}` : t('set.extensionDisabled')}</span>
-      </div>
+      {rpcEnabled && (
+        <div className="sidebar-status-meta">
+          <span className="rpc-dot on" />
+          <span>{`${t('status.rpcBridge')} :${rpcPort}`}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -351,14 +353,21 @@ function Shell() {
               <Search size={13} />
               <span className="kbd">Ctrl+K</span>
             </button>
-            <button
-              className="quick-pill btn ghost"
-              onClick={() => void api.pill.submit('', 'grab')}
-              title={t('pill.shortcutHint')}
-            >
-              <Sparkles size={13} />
-              <span className="kbd">Ctrl+Alt+G</span>
-            </button>
+            {settings.globalShortcut.enabled && (
+              <button
+                className="quick-pill btn ghost"
+                onClick={() => void api.pill.show()}
+                title={t('pill.shortcutHint')}
+              >
+                <Sparkles size={13} />
+                <span className="kbd">
+                  {settings.globalShortcut.accelerator.replace(
+                    /CommandOrControl/g,
+                    api.platform === 'darwin' ? '⌘' : 'Ctrl'
+                  )}
+                </span>
+              </button>
+            )}
             <button
               className="quick-pill btn ghost icon-pill"
               onClick={() => void api.app.toggleMiniMode(true)}
@@ -458,7 +467,12 @@ function Shell() {
                 )}
                 <Suspense fallback={null}>
                   {view === 'recognize' && <RecognizeView onFindAndDownload={(q) => openGrab(q)} />}
-                  {view === 'settings' && <SettingsView initialSection={settingsSection} />}
+                  {view === 'settings' && (
+                    <SettingsView
+                      initialSection={settingsSection}
+                      onSectionConsumed={() => setSettingsSection(undefined)}
+                    />
+                  )}
                 </Suspense>
               </ErrorBoundary>
             </motion.div>

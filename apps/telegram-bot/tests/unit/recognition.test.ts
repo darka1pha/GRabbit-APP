@@ -50,45 +50,56 @@ describe('MusicRecognizer Service', () => {
     expect(result).toBeNull();
   });
 
-  it('extracts sample with FFmpeg and maps Shazam track response correctly', async () => {
+  it('decodes PCM with FFmpeg, fingerprints with core shazam-signature, and maps track response', async () => {
+    const pcmFixture = Buffer.alloc(16000 * 2 * 4); // 4s of 16 kHz mono s16le PCM
     const mockFFmpeg = {
-      extractAudioSampleForRecognition: vi.fn().mockResolvedValue(dummyFile),
+      extractAudioSampleForRecognition: vi
+        .fn()
+        .mockImplementation(async (_input: string, outputPath: string) => {
+          fs.writeFileSync(outputPath, pcmFixture);
+          return outputPath;
+        }),
     } as unknown as FFmpegRunner;
 
-    const mockShazam = {
-      recognise: vi.fn().mockResolvedValue({
-        matches: [{ id: '123' }],
-        track: {
-          title: 'Starboy',
-          subtitle: 'The Weeknd ft. Daft Punk',
-          url: 'https://shazam.com/track/123',
-          genres: { primary: 'R&B' },
-          images: { coverarthq: 'https://images.shazam.com/starboy.jpg' },
-          sections: [
-            {
-              type: 'SONG',
-              metadata: [
-                { title: 'Album', text: 'Starboy' },
-                { title: 'Released', text: '2016' },
-                { title: 'Label', text: 'Republic Records' },
-              ],
-            },
-          ],
-          hub: {
-            providers: [
-              {
-                type: 'APPLEMUSIC',
-                actions: [{ uri: 'https://music.apple.com/album/starboy' }],
-              },
+    const mockQueryShazam = vi.fn().mockResolvedValue({
+      matches: [{ id: '123' }],
+      track: {
+        title: 'Starboy',
+        subtitle: 'The Weeknd ft. Daft Punk',
+        url: 'https://shazam.com/track/123',
+        genres: { primary: 'R&B' },
+        images: { coverarthq: 'https://images.shazam.com/starboy.jpg' },
+        sections: [
+          {
+            type: 'SONG',
+            metadata: [
+              { title: 'Album', text: 'Starboy' },
+              { title: 'Released', text: '2016' },
+              { title: 'Label', text: 'Republic Records' },
             ],
           },
+        ],
+        hub: {
+          providers: [
+            {
+              type: 'APPLEMUSIC',
+              actions: [{ uri: 'https://music.apple.com/album/starboy' }],
+            },
+          ],
         },
-      }),
-    } as any;
+      },
+    });
 
-    const recognizer = new MusicRecognizer(mockShazam, mockFFmpeg);
+    const recognizer = new MusicRecognizer(mockQueryShazam, mockFFmpeg);
     const result = await recognizer.identifyMedia(dummyFile);
 
+    expect(mockQueryShazam).toHaveBeenCalledWith(
+      expect.objectContaining({
+        uri: expect.stringMatching(/^data:audio\/vnd\.shazam\.sig;base64,/),
+        samplems: expect.any(Number),
+      }),
+      expect.objectContaining({ language: 'en-US' })
+    );
     expect(result).not.toBeNull();
     expect(result?.title).toBe('Starboy');
     expect(result?.artist).toBe('The Weeknd ft. Daft Punk');
@@ -100,15 +111,19 @@ describe('MusicRecognizer Service', () => {
   });
 
   it('returns null when Shazam returns no track match', async () => {
+    const pcmFixture = Buffer.alloc(16000 * 2 * 4);
     const mockFFmpeg = {
-      extractAudioSampleForRecognition: vi.fn().mockResolvedValue(dummyFile),
+      extractAudioSampleForRecognition: vi
+        .fn()
+        .mockImplementation(async (_input: string, outputPath: string) => {
+          fs.writeFileSync(outputPath, pcmFixture);
+          return outputPath;
+        }),
     } as unknown as FFmpegRunner;
 
-    const mockShazam = {
-      recognise: vi.fn().mockResolvedValue(null),
-    } as any;
+    const mockQueryShazam = vi.fn().mockResolvedValue(null);
 
-    const recognizer = new MusicRecognizer(mockShazam, mockFFmpeg);
+    const recognizer = new MusicRecognizer(mockQueryShazam, mockFFmpeg);
     const result = await recognizer.identifyMedia(dummyFile);
     expect(result).toBeNull();
   });

@@ -69,10 +69,10 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     instagramSessionId: '',
   },
   extension: {
-    enabled: true,
+    enabled: false,
     port: 31542,
-    token: 'grabbit-token-local',
-    autoCapture: true,
+    token: '',
+    autoCapture: false,
   },
   torrent: {
     seedRatio: 0,

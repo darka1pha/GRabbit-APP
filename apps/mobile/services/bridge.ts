@@ -15,6 +15,13 @@ import {
   audioOptions,
   parseTrackPage,
 } from '@grabbit/core';
+import {
+  parseSpotifyEmbedPage,
+  spotifyEmbedImage,
+  spotifyEmbedTracks,
+  SPOTIFY_EMBED_TRACK_LIMIT,
+} from '@grabbit/core/media/spotify';
+import { isHttpUrl } from '@grabbit/utils';
 import { DesktopRpcClient, GrabbitApiClient } from '@grabbit/api';
 import { onDeviceYtDlp, YtDlpError } from './ytdlp';
 import { mobileSettingsManager } from './settings-manager';
@@ -335,14 +342,28 @@ export class MobileBridgeService {
   }
 
   /**
-   * Resolve platform metadata for a given URL.
-   * 1. On-device yt-dlp (Android builds), the same extractor the desktop uses
-   * 2. Paired Desktop RPC Bridge, if enabled in Settings
-   * 3. Remote API service, if configured
-   * 4. Lightweight JS extractors (iOS, web, or when everything above failed)
+   * Resolve platform metadata for a given URL or plain-text search query.
+   * 1. Non-URL search queries -> ytsearch1 via on-device yt-dlp or YouTube Innertube search
+   * 2. On-device yt-dlp (Android builds), the same extractor the desktop uses
+   * 3. Paired Desktop RPC Bridge, if enabled in Settings
+   * 4. Remote API service, if configured
+   * 5. Lightweight JS extractors (iOS, web, or when everything above failed)
    */
   async resolveMetadata(targetUrl: string, signal?: AbortSignal): Promise<PlatformMetadata> {
-    const { normalizedUrl, platform } = parsePlatformUrl(targetUrl);
+    const trimmed = targetUrl.trim();
+    if (!trimmed) {
+      throw new Error('Please enter a link or search query.');
+    }
+
+    // Handle plain-text search queries (e.g. from RecognizeView "Download" or user typing a song name)
+    const extracted = extractUrlFromText(trimmed);
+    const looksLikeSearch =
+      trimmed.startsWith('ytsearch') || (!isHttpUrl(trimmed) && !extracted);
+    if (looksLikeSearch) {
+      return this.resolveSearchQuery(trimmed, signal);
+    }
+
+    const { normalizedUrl, platform } = parsePlatformUrl(extracted || trimmed);
 
     // 1. On-device yt-dlp. Spotify is DRM protected: its metadata comes from the JS resolver and
     //    the download itself goes through yt-dlp's YouTube search (see download-manager).
@@ -410,7 +431,7 @@ export class MobileBridgeService {
   }
 
   /**
-   * Resolve a direct playable media stream URL for downloading on mobile.
+   * Resolve a direct playable media stream URL for downloading or previewing on mobile.
    */
   async resolveDirectStreamUrl(
     url: string,
@@ -422,11 +443,26 @@ export class MobileBridgeService {
     if (option.directStreamUrl && option.directStreamUrl.startsWith('http')) {
       return {
         streamUrl: option.directStreamUrl,
+        headers: { 'User-Agent': MOBILE_USER_AGENT },
         sizeBytes: option.estimatedSizeBytes,
       };
     }
 
-    // 2. If Desktop RPC Bridge is enabled, ask Desktop's yt-dlp for the direct stream URL
+    // 2. On-device yt-dlp (-g -f <selector>) first when available on Android
+    if (platform !== 'spotify' && onDeviceYtDlp.isAvailable()) {
+      try {
+        const streamUrl = await onDeviceYtDlp.getDirectStreamUrl(url, option, signal);
+        return {
+          streamUrl,
+          sizeBytes: option.estimatedSizeBytes,
+        };
+      } catch (err) {
+        if (err instanceof YtDlpError && err.kind === 'canceled') throw err;
+        console.warn('On-device yt-dlp direct stream extraction failed, trying fallbacks:', err);
+      }
+    }
+
+    // 3. If Desktop RPC Bridge is enabled, ask Desktop's yt-dlp for the direct stream URL
     const { desktopBridge } = mobileSettingsManager.getSettings();
     if (desktopBridge.enabled && desktopBridge.host) {
       try {
@@ -1116,12 +1152,9 @@ export class MobileBridgeService {
   }
 
   /**
-   * Search YouTube Innertube for a track query and extract its direct audio stream URL.
+   * Search YouTube Innertube for a query and return the top matching videoId.
    */
-  private async searchYouTubeAudioStream(
-    query: string,
-    signal?: AbortSignal
-  ): Promise<{ streamUrl: string; sizeBytes?: number; durationSeconds?: number } | null> {
+  private async searchYouTubeVideoId(query: string, signal?: AbortSignal): Promise<string | null> {
     if (!query || query === 'Spotify Track' || query === 'SoundCloud Track') return null;
     try {
       const searchRes = await fetchWithTimeout(
@@ -1131,7 +1164,7 @@ export class MobileBridgeService {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             context: { client: { clientName: 'WEB', clientVersion: '2.20240726.00.00', hl: 'en', gl: 'US' } },
-            query: `${query} official audio`,
+            query,
           }),
           signal,
         },
@@ -1141,16 +1174,53 @@ export class MobileBridgeService {
       const searchData = await searchRes.json();
       const sections =
         searchData?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
-      let videoId: string | null = null;
       for (const sec of sections) {
         for (const item of sec?.itemSectionRenderer?.contents || []) {
           if (item?.videoRenderer?.videoId) {
-            videoId = item.videoRenderer.videoId;
-            break;
+            return String(item.videoRenderer.videoId);
           }
         }
-        if (videoId) break;
       }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  /**
+   * Resolve a plain-text search query (e.g. from RecognizeView) via on-device yt-dlp `ytsearch1:`
+   * or YouTube Innertube search fallback.
+   */
+  private async resolveSearchQuery(rawQuery: string, signal?: AbortSignal): Promise<PlatformMetadata> {
+    const cleanQuery = rawQuery.replace(/^ytsearch\d*:/i, '').trim();
+    const ytSearchTarget = rawQuery.startsWith('ytsearch') ? rawQuery : `ytsearch1:${cleanQuery}`;
+
+    if (onDeviceYtDlp.isAvailable()) {
+      try {
+        return await onDeviceYtDlp.resolveMetadata(ytSearchTarget, 'youtube', signal);
+      } catch (err) {
+        if (err instanceof YtDlpError && err.kind === 'canceled') throw err;
+        console.warn('On-device yt-dlp search failed, falling back to Innertube search:', err);
+      }
+    }
+
+    const videoId = await this.searchYouTubeVideoId(cleanQuery, signal);
+    if (!videoId) {
+      throw new Error(`No media results found for "${cleanQuery}".`);
+    }
+    return this.resolveYouTube(`https://www.youtube.com/watch?v=${videoId}`, signal);
+  }
+
+  /**
+   * Search YouTube Innertube for a track query and extract its direct audio stream URL.
+   */
+  private async searchYouTubeAudioStream(
+    query: string,
+    signal?: AbortSignal
+  ): Promise<{ streamUrl: string; sizeBytes?: number; durationSeconds?: number } | null> {
+    if (!query || query === 'Spotify Track' || query === 'SoundCloud Track') return null;
+    try {
+      const videoId = await this.searchYouTubeVideoId(`${query} official audio`, signal);
       if (!videoId) return null;
 
       const ytMeta = await this.resolveYouTube(`https://www.youtube.com/watch?v=${videoId}`, signal);
@@ -1175,64 +1245,137 @@ export class MobileBridgeService {
     let title = 'Spotify Track';
     let artistOrAuthor: string | undefined;
     let thumbnailUrl: string | undefined;
+    let durationSeconds: number | undefined;
 
-    // 1. Try Spotify oEmbed first (fast, reliable JSON with title & thumbnail)
-    try {
-      const oembedRes = await fetchWithTimeout(
-        `https://open.spotify.com/oembed?url=${encodeURIComponent(url)}`,
-        { signal },
-        6000
-      );
-      if (oembedRes.ok) {
-        const oembed = await oembedRes.json();
-        if (oembed.title) title = oembed.title;
-        if (oembed.thumbnail_url) thumbnailUrl = oembed.thumbnail_url;
-      }
-    } catch {
-      // ignore
-    }
+    const useOnDeviceYtDlp = onDeviceYtDlp.isAvailable();
+    const withoutFfmpeg = useOnDeviceYtDlp && !onDeviceYtDlp.hasFfmpeg();
+    const baseOptions = spotifyAudioOptions().filter((opt) => !withoutFfmpeg || opt.isOriginalQuality);
 
-    // 2. Also scrape track page HTML for artist / album details
-    try {
-      const res = await fetchWithTimeout(url, { signal }, 6000);
-      if (res.ok) {
-        const html = await res.text();
-        const details = parseTrackPage(html);
-        if (details.albumName && title === 'Spotify Track') {
-          title = details.albumName;
-        }
-        if (details.coverUrl && !thumbnailUrl) {
-          thumbnailUrl = details.coverUrl;
-        }
-        const ogDesc = /<meta\s+property=["']og:description["']\s+content=["']([^"']+)["']/i.exec(html);
-        if (ogDesc?.[1]) {
-          artistOrAuthor = ogDesc[1].split('·')[0]?.trim();
-        }
-      }
-    } catch {
-      // Offline or network error - continue with sensible defaults
-    }
+    // 1. Parse Spotify entity type & ID and fetch embed page for rich track/album/playlist metadata
+    const entityMatch = /open\.spotify\.com\/(?:intl-[a-z-]+\/)?(track|album|playlist)\/([A-Za-z0-9]+)/i.exec(url);
+    if (entityMatch) {
+      const entityType = entityMatch[1].toLowerCase();
+      const entityId = entityMatch[2];
+      try {
+        const embedRes = await fetchWithTimeout(
+          `https://open.spotify.com/embed/${entityType}/${entityId}`,
+          { headers: { 'User-Agent': 'Mozilla/5.0' }, signal },
+          6000
+        );
+        if (embedRes.ok) {
+          const embedHtml = await embedRes.text();
+          const entity = parseSpotifyEmbedPage(embedHtml);
+          if (entity) {
+            const entityTitle = entity.name || entity.title;
+            if (entityTitle) title = entityTitle;
+            const entityArtists = entity.artists?.map((a) => a.name).filter(Boolean).join(', ');
+            artistOrAuthor = entityArtists || entity.subtitle || artistOrAuthor;
+            thumbnailUrl = spotifyEmbedImage(entity) || thumbnailUrl;
+            if (entity.duration && entity.duration > 0) {
+              durationSeconds = Math.round(entity.duration / 1000);
+            }
 
-    // 3. Match to YouTube audio stream so standalone mobile downloads real playable audio
-    const searchQuery = artistOrAuthor ? `${artistOrAuthor} - ${title}` : title;
-    const matchedAudio = await this.searchYouTubeAudioStream(searchQuery, signal);
-
-    const availableOptions = spotifyAudioOptions().map((opt) =>
-      matchedAudio
-        ? {
-            ...opt,
-            extension: 'm4a',
-            directStreamUrl: matchedAudio.streamUrl,
-            estimatedSizeBytes: matchedAudio.sizeBytes,
+            if (entityType === 'album' || entityType === 'playlist') {
+              const tracks = spotifyEmbedTracks(entity);
+              if (tracks.length > 0) {
+                return {
+                  platform: 'spotify',
+                  url,
+                  title,
+                  artistOrAuthor,
+                  thumbnailUrl,
+                  isCollection: true,
+                  truncated: tracks.length >= SPOTIFY_EMBED_TRACK_LIMIT,
+                  items: tracks.map((tr) => ({
+                    id: `spotify-${tr.id}`,
+                    title: tr.title,
+                    uploader: tr.artists || artistOrAuthor,
+                    durationSeconds: tr.durationSeconds,
+                    platform: 'spotify' as PlatformId,
+                    url: tr.url,
+                    thumbnailUrl,
+                    isDownloadable: true,
+                    availableOptions: baseOptions,
+                  })),
+                };
+              }
+            }
           }
-        : opt
-    );
+        }
+      } catch {
+        // Fall through to oEmbed and track page scraping
+      }
+    }
+
+    // 2. Try Spotify oEmbed (fast, reliable JSON with title & thumbnail)
+    if (title === 'Spotify Track' || !thumbnailUrl) {
+      try {
+        const oembedRes = await fetchWithTimeout(
+          `https://open.spotify.com/oembed?url=${encodeURIComponent(url)}`,
+          { signal },
+          6000
+        );
+        if (oembedRes.ok) {
+          const oembed = await oembedRes.json();
+          if (oembed.title && title === 'Spotify Track') title = oembed.title;
+          if (oembed.thumbnail_url && !thumbnailUrl) thumbnailUrl = oembed.thumbnail_url;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    // 3. Also scrape track page HTML for artist / album details if still missing
+    if (!artistOrAuthor || title === 'Spotify Track' || !thumbnailUrl) {
+      try {
+        const res = await fetchWithTimeout(url, { signal }, 6000);
+        if (res.ok) {
+          const html = await res.text();
+          const details = parseTrackPage(html);
+          if (details.albumName && title === 'Spotify Track') {
+            title = details.albumName;
+          }
+          if (details.coverUrl && !thumbnailUrl) {
+            thumbnailUrl = details.coverUrl;
+          }
+          if (!artistOrAuthor) {
+            const ogDesc = /<meta\s+property=["']og:description["']\s+content=["']([^"']+)["']/i.exec(html);
+            if (ogDesc?.[1]) {
+              artistOrAuthor = ogDesc[1].split('·')[0]?.trim();
+            }
+          }
+        }
+      } catch {
+        // Offline or network error - continue with sensible defaults
+      }
+    }
+
+    // 4. On Android with on-device yt-dlp + FFmpeg: do NOT attach directStreamUrl so download-manager
+    //    routes Spotify through onDeviceYtDlp (ytsearch1 + proper MP3/M4A transcoding, zero 403s).
+    let availableOptions: MediaOption[] = baseOptions;
+    if (!useOnDeviceYtDlp) {
+      const searchQuery = artistOrAuthor ? `${artistOrAuthor} - ${title}` : title;
+      const matchedAudio = await this.searchYouTubeAudioStream(searchQuery, signal);
+      if (matchedAudio?.durationSeconds && !durationSeconds) {
+        durationSeconds = matchedAudio.durationSeconds;
+      }
+      availableOptions = baseOptions.map((opt) =>
+        matchedAudio
+          ? {
+              ...opt,
+              extension: 'm4a',
+              directStreamUrl: matchedAudio.streamUrl,
+              estimatedSizeBytes: matchedAudio.sizeBytes,
+            }
+          : opt
+      );
+    }
 
     const item: MediaItem = {
       id: `spotify-${Date.now()}`,
       title,
       uploader: artistOrAuthor,
-      durationSeconds: matchedAudio?.durationSeconds,
+      durationSeconds,
       platform: 'spotify',
       url,
       thumbnailUrl,
@@ -1246,7 +1389,7 @@ export class MobileBridgeService {
       title,
       artistOrAuthor,
       thumbnailUrl,
-      durationSeconds: matchedAudio?.durationSeconds,
+      durationSeconds,
       items: [item],
     };
   }

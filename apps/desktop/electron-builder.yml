@@ -16,12 +16,14 @@ extraResources:
   - from: resources/bin
     to: bin
     filter:
-      - '*.exe'
+      - '**/*'
+      - '!.gitkeep'
+      - '!*.md'
   - from: resources/icon.png
     to: icon.png
 asar: true
 fileAssociations:
-  # Lets Explorer open .torrent files with GRabbit (the app asks before adding them)
+  # Lets the OS open .torrent files with GRabbit (the app asks before adding them)
   - ext: torrent
     name: BitTorrent file
     description: BitTorrent file
@@ -46,3 +48,21 @@ nsis:
   artifactName: ${productName}-Setup-${version}.${ext}
 portable:
   artifactName: ${productName}-${version}-portable.${ext}
+mac:
+  category: public.app-category.utilities
+  icon: build/icon.png
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  artifactName: ${productName}-${version}-${arch}.${ext}
+linux:
+  category: Network
+  icon: build/icon.png
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  artifactName: ${productName}-${version}-${arch}.${ext}

@@ -24,6 +24,56 @@ import {
 } from '../../core/errors/domain-errors.js';
 import { logger } from '../../observability/logger.js';
 import { DownloadProgress } from '../../core/types/platform.js';
+import { resolveLocalBinary } from '../media/binary-resolver.js';
+
+/** Redacts sensitive header values (cookies, auth tokens) and proxy credentials from logged CLI args. */
+export function redactYtDlpArgs(args: string[]): string[] {
+  const redacted: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    redacted.push(arg);
+
+    if (
+      (arg === '--add-header' || arg === '--add-headers') &&
+      i + 1 < args.length
+    ) {
+      const val = args[++i];
+      if (/^(cookie|authorization|x-.*token|x-.*key|session)/i.test(val.trim())) {
+        const colonIdx = val.indexOf(':');
+        redacted.push(colonIdx > 0 ? `${val.slice(0, colonIdx)}: [REDACTED]` : '[REDACTED]');
+      } else {
+        redacted.push(val);
+      }
+      continue;
+    }
+
+    if ((arg === '--password' || arg === '-p') && i + 1 < args.length) {
+      i++;
+      redacted.push('[REDACTED]');
+      continue;
+    }
+
+    if (arg === '--proxy' && i + 1 < args.length) {
+      const proxyVal = args[++i];
+      redacted.push(proxyVal.replace(/(\/\/[^/@:\s]+):[^/@\s]+@/, '$1:[REDACTED]@'));
+      continue;
+    }
+  }
+  return redacted;
+}
+
+/** Appends global YTDLP_FORCE_IPV4 and YTDLP_PROXY flags if configured and not already present. */
+function withGlobalYtDlpArgs(extraArgs: string[] = []): string[] {
+  const config = getConfig();
+  const merged = [...extraArgs];
+  if (config.YTDLP_FORCE_IPV4 && !merged.includes('-4') && !merged.includes('--force-ipv4')) {
+    merged.push('-4');
+  }
+  if (config.YTDLP_PROXY && !merged.includes('--proxy')) {
+    merged.push('--proxy', config.YTDLP_PROXY);
+  }
+  return merged;
+}
 
 // Parsing, arguments and InnerTube search are shared with the desktop app (@grabbit/core)
 export type { YtDlpFormat, YtDlpMetadata, YtDlpSearchResult } from '@grabbit/core/media/ytdlp';
@@ -52,7 +102,7 @@ export function classifyYtDlpError(stderr: string, code: number | null, args: st
     case 'unavailable':
       return new MediaUnavailableError(`Media unavailable: ${detail}`);
     default:
-      logger.error({ code, stderr, args }, 'yt-dlp execution error');
+      logger.error({ code, stderr, args: redactYtDlpArgs(args) }, 'yt-dlp execution error');
       return new DownloadError(`yt-dlp failed with exit code ${code}: ${detail}`);
   }
 }
@@ -62,19 +112,12 @@ export class YtDlpRunner {
 
   constructor(binaryPath?: string) {
     const configured = binaryPath || getConfig().YTDLP_PATH;
-    if (configured === 'yt-dlp') {
-      const localBin = join(process.cwd(), 'bin', 'yt-dlp.exe');
-      if (existsSync(localBin)) {
-        this.binaryPath = localBin;
-        return;
-      }
-    }
-    this.binaryPath = configured;
+    this.binaryPath = resolveLocalBinary(configured, 'yt-dlp');
   }
 
   public async getMetadata(url: string, extraArgs: string[] = []): Promise<YtDlpMetadata> {
-    const args = metadataArgs(url, extraArgs);
-    logger.debug({ url, args }, 'Fetching metadata via yt-dlp');
+    const args = metadataArgs(url, withGlobalYtDlpArgs(extraArgs));
+    logger.debug({ url, args: redactYtDlpArgs(args) }, 'Fetching metadata via yt-dlp');
     const { stdout } = await this.runProcess(args);
     try {
       return parseMetadataOutput(stdout);
@@ -107,7 +150,9 @@ export class YtDlpRunner {
     }
 
     logger.debug({ query: cleanQuery, limit: safeLimit }, 'Searching YouTube via yt-dlp');
-    const { stdout } = await this.runProcess(searchArgs(cleanQuery, safeLimit, extraArgs));
+    const { stdout } = await this.runProcess(
+      searchArgs(cleanQuery, safeLimit, withGlobalYtDlpArgs(extraArgs))
+    );
     return parseFlatEntries(stdout, (id) => `https://www.youtube.com/watch?v=${id}`).slice(0, safeLimit);
   }
 
@@ -121,7 +166,9 @@ export class YtDlpRunner {
     extraArgs: string[] = []
   ): Promise<{ title?: string; uploader?: string; entries: YtDlpSearchResult[] }> {
     logger.debug({ url, limit }, 'Listing playlist entries via yt-dlp');
-    const { stdout } = await this.runProcess(playlistArgs(url, limit, extraArgs));
+    const { stdout } = await this.runProcess(
+      playlistArgs(url, limit, withGlobalYtDlpArgs(extraArgs))
+    );
     return { ...parsePlaylistHeader(stdout), entries: parseFlatEntries(stdout).slice(0, limit) };
   }
 
@@ -136,9 +183,9 @@ export class YtDlpRunner {
       '--print', 'after_move:filepath',
     ];
 
-    const localFfmpeg = join(process.cwd(), 'bin', 'ffmpeg.exe');
-    if (existsSync(localFfmpeg)) {
-      args.push('--ffmpeg-location', dirname(localFfmpeg));
+    const resolvedFfmpeg = resolveLocalBinary(getConfig().FFMPEG_PATH, 'ffmpeg');
+    if (resolvedFfmpeg !== 'ffmpeg') {
+      args.push('--ffmpeg-location', resolvedFfmpeg);
     }
 
     if (options.formatSelector) {
@@ -147,14 +194,15 @@ export class YtDlpRunner {
 
     args.push('-o', options.outputTemplate);
 
-    if (options.extraArgs && options.extraArgs.length > 0) {
-      args.push(...options.extraArgs);
+    const mergedExtra = withGlobalYtDlpArgs(options.extraArgs);
+    if (mergedExtra.length > 0) {
+      args.push(...mergedExtra);
     }
 
     // Everything after '--' is a URL, never an option
     args.push('--', options.url);
 
-    logger.debug({ url: options.url, args }, 'Downloading media via yt-dlp');
+    logger.debug({ url: options.url, args: redactYtDlpArgs(args) }, 'Downloading media via yt-dlp');
     const { stdout } = await this.runProcess(
       args,
       (line) => {
@@ -182,7 +230,7 @@ export class YtDlpRunner {
     const lines = stdout
       .split(/\r?\n/)
       .map((l) => l.trim())
-      .filter((l) => Boolean(l) && !l.includes('GRABBIT_PROGRESS|'));
+      .filter((l) => Boolean(l) && l !== 'NA' && !l.includes('GRABBIT_PROGRESS|'));
 
     for (const line of [...lines].reverse()) {
       if (existsSync(line) && !line.endsWith('.jpg') && !line.endsWith('.webp')) {
@@ -211,6 +259,14 @@ export class YtDlpRunner {
         });
 
       if (files.length > 0) {
+        const isSubtitleOnly = Boolean(options.extraArgs?.includes('--skip-download'));
+        if (isSubtitleOnly) {
+          const subtitleFiles = files.filter((f) => /\.(srt|vtt|ass|lrc)$/i.test(f));
+          if (subtitleFiles.length > 0) {
+            subtitleFiles.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+            return subtitleFiles[0];
+          }
+        }
         // Return the newest file if multiple exist
         files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
         return files[0];

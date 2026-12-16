@@ -40,10 +40,11 @@ export async function extractArchive(
 
   const isWindows = process.platform === 'win32';
   const lower = archivePath.toLowerCase();
+  const tarBin = isWindows ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
 
-  // Primary attempt: system tar
+  // Primary attempt: system tar (Windows 11 System32\tar.exe / libarchive supports zip, tar, gz, 7z, rar natively)
   try {
-    await execFileAsync('tar', ['-xf', archivePath, '-C', destinationDir], { timeout: 120_000 });
+    await execFileAsync(tarBin, ['-xf', archivePath, '-C', destinationDir], { timeout: 120_000, windowsHide: true });
     return { success: true, extractedPath: destinationDir };
   } catch (tarErr) {
     logger.warn({ err: tarErr, archivePath }, 'tar extraction failed or unavailable, checking fallback');
@@ -56,6 +57,7 @@ export async function extractArchive(
         'Expand-Archive -LiteralPath $env:GRABBIT_ARCHIVE -DestinationPath $env:GRABBIT_DEST -Force';
       await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], {
         timeout: 180_000,
+        windowsHide: true,
         env: { ...process.env, GRABBIT_ARCHIVE: archivePath, GRABBIT_DEST: destinationDir },
       });
       return { success: true, extractedPath: destinationDir };
@@ -141,7 +143,7 @@ export async function runCustomCommand(
     });
   }
   try {
-    const { stdout, stderr } = await execAsync(cmd, { timeout: 30_000, env });
+    const { stdout, stderr } = await execAsync(cmd, { timeout: 30_000, env, windowsHide: true });
     return { success: true, output: (stdout || stderr || '').trim().slice(0, 1000) };
   } catch (err) {
     logger.error({ err, command: cmd }, 'Custom post-download command failed');

@@ -11,6 +11,8 @@ import { escapeHtml, formatPlatformName, renderStatusCard } from '../formatting.
 import { JobRepository } from '../../database/repositories/job-repository.js';
 import { looksLikeCookiesInput } from '../commands/admin.js';
 import { MediaFormat } from '../../config/constants.js';
+import { InvalidUrlError } from '../../core/errors/domain-errors.js';
+import { assertSafePublicUrl } from '../../security/ssrf.js';
 import { DefaultFormatPreference } from '../../core/types/user.js';
 import { MediaItem, MediaOption, PlatformMetadata } from '../../core/types/platform.js';
 import { executeSearchQuery } from '../commands/search.js';
@@ -94,6 +96,7 @@ export function buildFormatPickerView(
     locale: ctx.locale,
     jobKey: cacheKey,
     mediaOptions: item.availableOptions,
+    subtitleLangs: item.availableSubtitleLangs,
   });
   return { text, keyboard };
 }
@@ -123,6 +126,10 @@ export function resolvePreferredOption(
     return { format: 'video', qualityId: anyVideo.qualityId };
   }
 
+  if (options.length > 0) {
+    return { format: options[0].format, qualityId: options[0].qualityId };
+  }
+
   return { format: 'video', qualityId: targetQuality };
 }
 
@@ -139,6 +146,11 @@ export async function processMediaUrl(
   const waitMsg = await ctx.reply(ctx.t('processing-link'));
 
   try {
+    try {
+      await assertSafePublicUrl(extracted);
+    } catch (ssrfErr) {
+      throw new InvalidUrlError((ssrfErr as Error).message || 'Restricted or invalid URL');
+    }
     const metadata = await platformRouter.getMetadata(extracted);
     const firstItem = metadata.items[0];
 

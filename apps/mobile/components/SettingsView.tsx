@@ -257,17 +257,17 @@ export function SettingsView() {
       {/* Desktop Pairing & RPC Bridge (Item 6.6) */}
       <View style={styles.section}>
         <View style={[styles.sectionHeader, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
-          <Ionicons name="desktop-outline" size={18} color="#6366f1" />
-          <Text style={styles.sectionTitle}>{t('set.extension')}</Text>
+          <Ionicons name="desktop-outline" size={18} color={colors.accent} />
+          <Text style={styles.sectionTitle}>{t('mobile.desktopPc')}</Text>
         </View>
         <View style={styles.card}>
           <View style={[styles.settingRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
             <View style={{ flex: 1, alignItems: isRtl ? 'flex-end' : 'flex-start' }}>
-              <Text style={styles.settingLabel}>{t('set.extensionEnable')}</Text>
+              <Text style={styles.settingLabel}>{t('mobile.pairButton')}</Text>
               <Text style={styles.settingHint}>
                 {settings.desktopBridge.enabled && settings.desktopBridge.host
                   ? `Connected to ${settings.desktopBridge.host}:${settings.desktopBridge.port}`
-                  : 'Pair with Desktop over WiFi'}
+                  : 'Pair with GRabbit Desktop over Wi-Fi'}
               </Text>
             </View>
             <Switch
@@ -278,7 +278,7 @@ export function SettingsView() {
               thumbColor={settings.desktopBridge.enabled ? '#6366f1' : '#64748b'}
               trackColor={{ false: '#334155', true: '#4338ca' }}
               accessibilityRole="switch"
-              accessibilityLabel={t('set.extensionEnable')}
+              accessibilityLabel={t('mobile.pairButton')}
             />
           </View>
 
@@ -361,6 +361,141 @@ export function SettingsView() {
               accessibilityRole="switch"
               accessibilityLabel="Auto-Save to Media Library"
             />
+          </View>
+
+          {/* Default Audio Format */}
+          <View style={[styles.settingRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+            <View style={{ flex: 1, alignItems: isRtl ? 'flex-end' : 'flex-start' }}>
+              <Text style={styles.settingLabel}>Default Audio Format</Text>
+              <Text style={styles.settingHint}>Preferred audio format when grabbing</Text>
+            </View>
+            <View style={styles.segmentedRow}>
+              {(['mp3', 'm4a', 'flac'] as const).map((fmt) => (
+                <TouchableOpacity
+                  key={fmt}
+                  style={[styles.segBtn, settings.defaultAudioFormat === fmt && styles.segBtnActive]}
+                  onPress={() => update({ defaultAudioFormat: fmt })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Audio format ${fmt.toUpperCase()}`}
+                  hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                >
+                  <Text
+                    style={[
+                      styles.segBtnText,
+                      settings.defaultAudioFormat === fmt && styles.segBtnTextActive,
+                    ]}
+                  >
+                    {fmt.toUpperCase()}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          {/* Default Video Quality */}
+          <View style={styles.settingStack}>
+            <View style={{ alignItems: isRtl ? 'flex-end' : 'flex-start' }}>
+              <Text style={styles.settingLabel}>Default Video Quality</Text>
+              <Text style={styles.settingHint}>Preferred resolution pre-selected on media links</Text>
+            </View>
+            <View style={styles.segmentedRow}>
+              {(['2160p', '1080p', '720p', '480p'] as const).map((q) => (
+                <TouchableOpacity
+                  key={q}
+                  style={[
+                    styles.segBtn,
+                    { flex: 1 },
+                    settings.defaultVideoQuality === q && styles.segBtnActive,
+                  ]}
+                  onPress={() => update({ defaultVideoQuality: q })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Video quality ${q}`}
+                  hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                >
+                  <Text
+                    style={[
+                      styles.segBtnText,
+                      settings.defaultVideoQuality === q && styles.segBtnTextActive,
+                    ]}
+                  >
+                    {q}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          {/* Category Subfolders */}
+          <View style={[styles.settingRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+            <View style={{ flex: 1, alignItems: isRtl ? 'flex-end' : 'flex-start' }}>
+              <Text style={styles.settingLabel}>Category Subfolders</Text>
+              <Text style={styles.settingHint}>Organize files into video/, music/, documents/ folders</Text>
+            </View>
+            <Switch
+              value={settings.categorySubfolders}
+              onValueChange={(categorySubfolders) => update({ categorySubfolders })}
+              thumbColor={settings.categorySubfolders ? '#6366f1' : '#64748b'}
+              trackColor={{ false: '#334155', true: '#4338ca' }}
+              accessibilityRole="switch"
+              accessibilityLabel="Category Subfolders"
+            />
+          </View>
+
+          {/* Download Scheduler */}
+          <View style={styles.settingStack}>
+            <View style={[styles.settingRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+              <View style={{ flex: 1, alignItems: isRtl ? 'flex-end' : 'flex-start' }}>
+                <Text style={styles.settingLabel}>Download Scheduler</Text>
+                <Text style={styles.settingHint}>
+                  {settings.scheduler.enabled
+                    ? `Active window: ${settings.scheduler.startTime} – ${settings.scheduler.stopTime}`
+                    : 'Only download during a daily time window'}
+                </Text>
+              </View>
+              <Switch
+                value={settings.scheduler.enabled}
+                onValueChange={(enabled) =>
+                  update({ scheduler: { ...settings.scheduler, enabled } })
+                }
+                thumbColor={settings.scheduler.enabled ? '#6366f1' : '#64748b'}
+                trackColor={{ false: '#334155', true: '#4338ca' }}
+                accessibilityRole="switch"
+                accessibilityLabel="Download Scheduler"
+              />
+            </View>
+
+            {settings.scheduler.enabled && (
+              <View style={[styles.schedulerTimeRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                <View style={styles.schedulerTimeField}>
+                  <Text style={styles.settingHint}>Start (HH:MM)</Text>
+                  <TextInput
+                    style={styles.timeInput}
+                    value={settings.scheduler.startTime}
+                    onChangeText={(startTime) =>
+                      update({ scheduler: { ...settings.scheduler, startTime } })
+                    }
+                    placeholder="02:00"
+                    placeholderTextColor="#64748b"
+                    maxLength={5}
+                    accessibilityLabel="Scheduler Start Time"
+                  />
+                </View>
+                <View style={styles.schedulerTimeField}>
+                  <Text style={styles.settingHint}>Stop (HH:MM)</Text>
+                  <TextInput
+                    style={styles.timeInput}
+                    value={settings.scheduler.stopTime}
+                    onChangeText={(stopTime) =>
+                      update({ scheduler: { ...settings.scheduler, stopTime } })
+                    }
+                    placeholder="08:00"
+                    placeholderTextColor="#64748b"
+                    maxLength={5}
+                    accessibilityLabel="Scheduler Stop Time"
+                  />
+                </View>
+              </View>
+            )}
           </View>
         </View>
       </View>
@@ -528,6 +663,28 @@ const createStyles = (colors: ThemeColors) =>
       justifyContent: 'space-between',
       alignItems: 'center',
       gap: 12,
+    },
+    settingStack: {
+      gap: 10,
+    },
+    schedulerTimeRow: {
+      gap: 12,
+    },
+    schedulerTimeField: {
+      flex: 1,
+      gap: 4,
+    },
+    timeInput: {
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      color: colors.textPrimary,
+      fontSize: 14,
+      textAlign: 'center',
+      minHeight: 40,
     },
     settingLabel: {
       fontSize: 14,

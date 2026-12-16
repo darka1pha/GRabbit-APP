@@ -211,6 +211,15 @@ export class MobileUpdaterService {
    * One-click check -> download -> install flow if the installed app is outdated.
    */
   public async checkAndInstallUpdate(): Promise<MobileUpdateStatus> {
+    if (Platform.OS !== 'android') {
+      return this.emit({
+        state: 'error',
+        currentVersion: this.getCurrentVersion(),
+        releaseUrl: this.status.releaseUrl || GITHUB_RELEASES_PAGE,
+        error: `In-app APK updates are only supported on Android. Visit ${GITHUB_RELEASES_PAGE} to update manually.`,
+      });
+    }
+
     // If an APK has already been downloaded and exists in cache, attempt installation immediately
     if (this.status.localUri) {
       try {
@@ -239,6 +248,16 @@ export class MobileUpdaterService {
   }
 
   public async downloadAndInstallApk(downloadUrl: string, version: string): Promise<MobileUpdateStatus> {
+    if (Platform.OS !== 'android') {
+      return this.emit({
+        state: 'error',
+        currentVersion: this.getCurrentVersion(),
+        latestVersion: version,
+        releaseUrl: this.status.releaseUrl || GITHUB_RELEASES_PAGE,
+        error: `In-app APK downloads are only supported on Android. Visit ${GITHUB_RELEASES_PAGE} to update manually.`,
+      });
+    }
+
     try {
       this.emit({
         state: 'downloading',
@@ -391,14 +410,14 @@ export class MobileUpdaterService {
 
   private async verifyApkChecksum(localUri: string, version: string): Promise<boolean> {
     const checksumsUrl = this.status.checksumsUrl;
-    if (!checksumsUrl) return true;
+    if (!checksumsUrl) return false;
     try {
       const res = await fetch(checksumsUrl);
-      if (!res.ok) return true;
+      if (!res.ok) return false;
       const sums = parseSha256Sums(await res.text());
       const expectedName = this.status.assetName || `GRabbit-v${version}.apk`;
       const expected = sums.get(expectedName) ?? sums.get('GRabbit-Android-release.apk');
-      if (!expected) return true;
+      if (!expected) return false;
 
       const info = await FileSystem.getInfoAsync(localUri);
       if (!info.exists || typeof (info as any).size !== 'number') return false;
@@ -416,9 +435,9 @@ export class MobileUpdaterService {
         hasher.update(base64ToBytes(b64));
         pos += len;
       }
-      return hasher.digestHex().toLowerCase() === expected;
+      return hasher.digestHex().toLowerCase() === expected.toLowerCase();
     } catch {
-      return true;
+      return false;
     }
   }
 }

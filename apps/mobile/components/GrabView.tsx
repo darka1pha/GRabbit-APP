@@ -5,7 +5,14 @@ import { Ionicons } from '@expo/vector-icons';
 import { PlatformMetadata, MediaItem, MediaOption } from '@grabbit/types';
 import { isHttpUrl, looksLikeDirectFile } from '@grabbit/utils';
 import { mobileBridge } from '../services/bridge';
-import { mobileSettingsManager } from '../services/settings-manager';
+import {
+  mobileSettingsManager,
+  isPreferredMediaOption,
+  pickPreferredMediaOption,
+  getDefaultCollectionFormat,
+  FormatPreferenceSettings,
+} from '../services/settings-manager';
+import { onDeviceYtDlp } from '../services/ytdlp';
 import { useDownloads } from '../hooks/useDownloads';
 import { MotionView, MotionPressable } from './motion';
 import { PlatformChips } from './grab/PlatformChips';
@@ -50,7 +57,48 @@ export function GrabView({
 
   // Collection multi-select
   const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(new Set());
-  const [collectionFormat, setCollectionFormat] = useState('audio:mp3');
+  const withoutFfmpeg = onDeviceYtDlp.isAvailable() && !onDeviceYtDlp.hasFfmpeg();
+  const initialSettings = mobileSettingsManager.getSettings();
+  const [formatPrefs, setFormatPrefs] = useState<FormatPreferenceSettings>({
+    defaultAudioFormat: initialSettings.defaultAudioFormat,
+    defaultVideoQuality: initialSettings.defaultVideoQuality,
+  });
+  const collectionFormatOptions = useMemo(
+    () =>
+      withoutFfmpeg
+        ? ['audio:m4a', 'video:720p']
+        : ['audio:mp3', 'audio:m4a', 'audio:flac', 'video:1080p', 'video:720p'],
+    [withoutFfmpeg]
+  );
+  const [collectionFormat, setCollectionFormat] = useState(() => {
+    const preferred = getDefaultCollectionFormat(initialSettings, withoutFfmpeg);
+    const baseAllowed = withoutFfmpeg
+      ? ['audio:m4a', 'video:720p']
+      : ['audio:mp3', 'audio:m4a', 'audio:flac', 'video:1080p', 'video:720p'];
+    return baseAllowed.includes(preferred) ? preferred : baseAllowed[0];
+  });
+  const [bridgeEnabled, setBridgeEnabled] = useState(
+    initialSettings.desktopBridge.enabled
+  );
+
+  useEffect(() => {
+    return mobileSettingsManager.subscribe((s) => {
+      setBridgeEnabled(s.desktopBridge.enabled);
+      setFormatPrefs((prev) =>
+        prev.defaultAudioFormat === s.defaultAudioFormat &&
+        prev.defaultVideoQuality === s.defaultVideoQuality
+          ? prev
+          : {
+              defaultAudioFormat: s.defaultAudioFormat,
+              defaultVideoQuality: s.defaultVideoQuality,
+            }
+      );
+      const preferred = getDefaultCollectionFormat(s, withoutFfmpeg);
+      if (collectionFormatOptions.includes(preferred)) {
+        setCollectionFormat(preferred);
+      }
+    });
+  }, [withoutFfmpeg, collectionFormatOptions]);
 
   const checkClipboard = useCallback(async () => {
     try {
@@ -135,11 +183,21 @@ export function GrabView({
           setResolvedMeta(meta);
           if (!meta.isCollection && meta.items[0]) {
             const first = meta.items[0];
-            setSelectedOption(first.availableOptions[0] || null);
+            const latestSettings = mobileSettingsManager.getSettings();
+            setSelectedOption(pickPreferredMediaOption(first.availableOptions, latestSettings));
           } else if (meta.isCollection) {
             setSelectedTrackIds(
               new Set(meta.items.filter((i) => i.isDownloadable).map((i) => i.id))
             );
+            const noFfmpeg = onDeviceYtDlp.isAvailable() && !onDeviceYtDlp.hasFfmpeg();
+            const allowed = noFfmpeg
+              ? ['audio:m4a', 'video:720p']
+              : ['audio:mp3', 'audio:m4a', 'audio:flac', 'video:1080p', 'video:720p'];
+            const preferred = getDefaultCollectionFormat(
+              mobileSettingsManager.getSettings(),
+              noFfmpeg
+            );
+            setCollectionFormat(allowed.includes(preferred) ? preferred : allowed[0]);
           }
         }
       } catch (err: any) {
@@ -162,9 +220,12 @@ export function GrabView({
   useEffect(() => {
     if (initialUrl) {
       setInput(initialUrl);
+      if (sharedUrl === initialUrl) {
+        onClearSharedUrl?.();
+      }
       void handleGrabRef.current(initialUrl);
     }
-  }, [initialUrl]);
+  }, [initialUrl, sharedUrl, onClearSharedUrl]);
 
   const handleSingleDownload = async () => {
     if (!resolvedMeta || !resolvedMeta.items[0] || !selectedOption) return;
@@ -225,8 +286,6 @@ export function GrabView({
     }
   };
 
-  const bridgeEnabled = mobileSettingsManager.getSettings().desktopBridge.enabled;
-
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* Header */}
@@ -283,7 +342,7 @@ export function GrabView({
       )}
 
       {/* Share Target Banner */}
-      {sharedUrl && (
+      {sharedUrl && sharedUrl !== initialUrl && (
         <MotionView
           style={[styles.shareBanner, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}
           initial={{ opacity: 0, translateY: -8, scale: 0.98 }}
@@ -294,7 +353,7 @@ export function GrabView({
             <Ionicons name="share-social" size={18} color={colors.accent} />
             <View style={{ flex: 1 }}>
               <Text style={[styles.shareBannerTitle, textDirStyle]}>
-                {t('grab.clipboardDetected')}
+                {t('dl.url')}
               </Text>
               <Text style={[styles.shareBannerText, textDirStyle]} numberOfLines={1}>
                 {sharedUrl}
@@ -455,6 +514,7 @@ export function GrabView({
                 const isSelected =
                   selectedOption?.qualityId === opt.qualityId &&
                   selectedOption?.format === opt.format;
+                const isPreferred = isPreferredMediaOption(opt, formatPrefs);
                 return (
                   <TouchableOpacity
                     key={`${opt.format}-${opt.qualityId}`}
@@ -478,6 +538,9 @@ export function GrabView({
                       <Text style={[styles.optionLabel, isSelected && styles.optionLabelActive]}>
                         {opt.label}
                       </Text>
+                      {isPreferred && (
+                        <Ionicons name="star" size={11} color={colors.accent} />
+                      )}
                     </View>
                     <Text style={styles.optionSize}>
                       {opt.estimatedSizeBytes
@@ -594,7 +657,7 @@ export function GrabView({
             <View style={{ flex: 1 }} />
 
             <View style={styles.formatPills}>
-              {['audio:mp3', 'audio:m4a', 'video:1080p', 'video:720p'].map((f) => (
+              {collectionFormatOptions.map((f) => (
                 <TouchableOpacity
                   key={f}
                   style={[styles.fmtPill, collectionFormat === f && styles.fmtPillActive]}

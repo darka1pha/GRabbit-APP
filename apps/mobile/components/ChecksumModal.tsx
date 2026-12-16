@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -14,6 +14,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { ChecksumAlgorithm } from '@grabbit/types';
 import { MobileDownloadTask } from '../services/download-manager';
 import { useDownloads } from '../hooks/useDownloads';
+import { useTheme } from '../hooks/useTheme';
+import { useI18n } from '../hooks/useI18n';
+import { ThemeColors } from '../constants/theme';
 
 interface ChecksumModalProps {
   visible: boolean;
@@ -22,12 +25,28 @@ interface ChecksumModalProps {
 }
 
 export function ChecksumModal({ visible, task, onClose }: ChecksumModalProps) {
+  const { colors } = useTheme();
+  const { t, isRtl, textDirStyle } = useI18n();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { verifyChecksum } = useDownloads();
   const [algorithm, setAlgorithm] = useState<ChecksumAlgorithm>('sha256');
   const [expected, setExpected] = useState('');
   const [actual, setActual] = useState<string | null>(task?.checksum?.actual || null);
   const [verified, setVerified] = useState<boolean | undefined>(task?.checksum?.verified);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (visible && task) {
+      setAlgorithm(task.checksum?.algorithm || 'sha256');
+      setExpected(task.checksum?.expected || '');
+      setActual(task.checksum?.actual || null);
+      setVerified(task.checksum?.verified);
+    } else if (!visible) {
+      setExpected('');
+      setActual(null);
+      setVerified(undefined);
+    }
+  }, [visible, task]);
 
   if (!task) return null;
 
@@ -38,7 +57,7 @@ export function ChecksumModal({ visible, task, onClose }: ChecksumModalProps) {
       setActual(res.actual);
       setVerified(res.verified);
     } catch (err: any) {
-      Alert.alert('Checksum Error', err.message || 'Failed to compute checksum');
+      Alert.alert(t('dl.error'), err.message || 'Failed to compute checksum');
     } finally {
       setBusy(false);
     }
@@ -47,7 +66,7 @@ export function ChecksumModal({ visible, task, onClose }: ChecksumModalProps) {
   const handleCopy = async () => {
     if (actual) {
       await Clipboard.setStringAsync(actual);
-      Alert.alert('Copied', 'Checksum copied to clipboard');
+      Alert.alert(t('common.copy'), t('dl.checksum'));
     }
   };
 
@@ -55,18 +74,18 @@ export function ChecksumModal({ visible, task, onClose }: ChecksumModalProps) {
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={styles.headerTitleRow}>
-              <Ionicons name="shield-checkmark-outline" size={20} color="#38bdf8" />
-              <Text style={styles.title}>Verify File Checksum</Text>
+          <View style={[styles.header, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+            <View style={[styles.headerTitleRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+              <Ionicons name="shield-checkmark-outline" size={20} color={colors.accent} />
+              <Text style={styles.title}>{t('dl.verify')}</Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={20} color="#94a3b8" />
+              <Ionicons name="close" size={20} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
           <View style={styles.body}>
-            <Text style={styles.filename} numberOfLines={1}>
+            <Text style={[styles.filename, textDirStyle]} numberOfLines={1}>
               {task.fileName}
             </Text>
 
@@ -87,13 +106,13 @@ export function ChecksumModal({ visible, task, onClose }: ChecksumModalProps) {
 
             {/* Expected Input */}
             <View style={styles.field}>
-              <Text style={styles.label}>Expected Hash (Optional)</Text>
+              <Text style={[styles.label, textDirStyle]}>{t('add.checksum')}</Text>
               <TextInput
-                style={styles.input}
+                style={[styles.input, textDirStyle]}
                 value={expected}
                 onChangeText={setExpected}
-                placeholder="Paste expected checksum to compare..."
-                placeholderTextColor="#64748b"
+                placeholder={t('dl.verifyHint')}
+                placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
               />
             </View>
@@ -101,16 +120,16 @@ export function ChecksumModal({ visible, task, onClose }: ChecksumModalProps) {
             {/* Result Box */}
             {actual && (
               <View style={styles.resultBox}>
-                <View style={styles.resultHeader}>
-                  <Text style={styles.resultLabel}>Calculated Hash:</Text>
+                <View style={[styles.resultHeader, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                  <Text style={styles.resultLabel}>{t('dl.checksum')}:</Text>
                   {verified === true && (
                     <View style={styles.badgeSuccess}>
-                      <Text style={styles.badgeSuccessText}>Matches Expected</Text>
+                      <Text style={styles.badgeSuccessText}>{t('dl.checksumOk')}</Text>
                     </View>
                   )}
                   {verified === false && (
                     <View style={styles.badgeError}>
-                      <Text style={styles.badgeErrorText}>Mismatch!</Text>
+                      <Text style={styles.badgeErrorText}>{t('dl.checksumBad')}</Text>
                     </View>
                   )}
                 </View>
@@ -119,7 +138,7 @@ export function ChecksumModal({ visible, task, onClose }: ChecksumModalProps) {
                   <Text style={styles.hashText} selectable>
                     {actual}
                   </Text>
-                  <Ionicons name="copy-outline" size={16} color="#38bdf8" />
+                  <Ionicons name="copy-outline" size={16} color={colors.accent} />
                 </TouchableOpacity>
               </View>
             )}
@@ -132,7 +151,7 @@ export function ChecksumModal({ visible, task, onClose }: ChecksumModalProps) {
               {busy ? (
                 <ActivityIndicator size="small" color="#ffffff" />
               ) : (
-                <Text style={styles.computeBtnText}>Compute & Verify</Text>
+                <Text style={styles.computeBtnText}>{t('dl.compute')}</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -142,158 +161,158 @@ export function ChecksumModal({ visible, task, onClose }: ChecksumModalProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: '#000000a6',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  sheet: {
-    backgroundColor: '#0f172a',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1e293b',
-  },
-  headerTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  title: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#ffffff',
-  },
-  closeBtn: {
-    padding: 4,
-  },
-  body: {
-    padding: 16,
-    gap: 14,
-  },
-  filename: {
-    fontSize: 13,
-    color: '#94a3b8',
-    fontWeight: '600',
-  },
-  algoRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  algoBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: '#1e293b',
-    borderWidth: 1,
-    borderColor: '#334155',
-    alignItems: 'center',
-  },
-  algoBtnActive: {
-    backgroundColor: '#0284c7',
-    borderColor: '#38bdf8',
-  },
-  algoBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#94a3b8',
-  },
-  algoBtnTextActive: {
-    color: '#ffffff',
-  },
-  field: {
-    gap: 6,
-  },
-  label: {
-    fontSize: 12,
-    color: '#94a3b8',
-    fontWeight: '600',
-  },
-  input: {
-    backgroundColor: '#1e293b',
-    borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: '#ffffff',
-    fontSize: 13,
-    fontFamily: 'monospace',
-  },
-  resultBox: {
-    backgroundColor: '#090d16',
-    borderRadius: 8,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#334155',
-    gap: 6,
-  },
-  resultHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  resultLabel: {
-    fontSize: 11,
-    color: '#94a3b8',
-  },
-  badgeSuccess: {
-    backgroundColor: '#064e3b',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  badgeSuccessText: {
-    color: '#4ade80',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  badgeError: {
-    backgroundColor: '#450a0a',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  badgeErrorText: {
-    color: '#f87171',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  hashRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  hashText: {
-    flex: 1,
-    fontSize: 12,
-    color: '#38bdf8',
-    fontFamily: 'monospace',
-  },
-  computeBtn: {
-    backgroundColor: '#0284c7',
-    paddingVertical: 12,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  computeBtnDisabled: {
-    opacity: 0.6,
-  },
-  computeBtnText: {
-    color: '#ffffff',
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
-});
-
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    overlay: {
+      flex: 1,
+      backgroundColor: colors.overlay,
+      justifyContent: 'center',
+      padding: 20,
+    },
+    sheet: {
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      padding: 16,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.borderSubtle,
+    },
+    headerTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    title: {
+      fontSize: 16,
+      fontWeight: 'bold',
+      color: colors.textPrimary,
+    },
+    closeBtn: {
+      padding: 4,
+    },
+    body: {
+      padding: 16,
+      gap: 14,
+    },
+    filename: {
+      fontSize: 13,
+      color: colors.textSecondary,
+      fontWeight: '600',
+    },
+    algoRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    algoBtn: {
+      flex: 1,
+      paddingVertical: 8,
+      borderRadius: 8,
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+    },
+    algoBtnActive: {
+      backgroundColor: colors.accent,
+      borderColor: colors.accent,
+    },
+    algoBtnText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    algoBtnTextActive: {
+      color: '#ffffff',
+    },
+    field: {
+      gap: 6,
+    },
+    label: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      fontWeight: '600',
+    },
+    input: {
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      color: colors.textPrimary,
+      fontSize: 13,
+      fontFamily: 'monospace',
+    },
+    resultBox: {
+      backgroundColor: colors.background,
+      borderRadius: 8,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 6,
+    },
+    resultHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    resultLabel: {
+      fontSize: 11,
+      color: colors.textSecondary,
+    },
+    badgeSuccess: {
+      backgroundColor: colors.successSubtle,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 6,
+    },
+    badgeSuccessText: {
+      color: colors.success,
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    badgeError: {
+      backgroundColor: colors.errorSubtle,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 6,
+    },
+    badgeErrorText: {
+      color: colors.error,
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    hashRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    hashText: {
+      flex: 1,
+      fontSize: 12,
+      color: colors.accent,
+      fontFamily: 'monospace',
+    },
+    computeBtn: {
+      backgroundColor: colors.accent,
+      paddingVertical: 12,
+      borderRadius: 8,
+      alignItems: 'center',
+      marginTop: 4,
+    },
+    computeBtnDisabled: {
+      opacity: 0.6,
+    },
+    computeBtnText: {
+      color: '#ffffff',
+      fontWeight: 'bold',
+      fontSize: 14,
+    },
+  });

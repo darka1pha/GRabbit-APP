@@ -1,9 +1,10 @@
 const startupStartTime = performance.now();
 
-import { app, BrowserWindow, dialog, Menu, nativeImage, nativeTheme, Notification, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeImage, nativeTheme, Notification, protocol, shell, Tray } from 'electron';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { isMagnetLink } from '@grabbit/utils';
 import {
   IPC,
   type AfterQueueAction,
@@ -27,9 +28,22 @@ import { AutoUpdaterService } from './updater';
 import { GrabPillManager } from './grab-pill';
 import { getPrimaryLanIp, registerIpc } from './ipc';
 import { mainText, type MainMessageKey } from './messages';
+import { MEDIA_PREVIEW_SCHEME, servePreviewMediaRequest } from './media-preview-protocol';
 
 const APP_ID = 'com.grabbit.desktop';
 const TITLE_BAR_HEIGHT = 40;
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: MEDIA_PREVIEW_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+    },
+  },
+]);
 
 // Separate profile (portable use, testing): GRABBIT_DATA_DIR=<folder>
 if (process.env.GRABBIT_DATA_DIR) app.setPath('userData', process.env.GRABBIT_DATA_DIR);
@@ -266,11 +280,34 @@ async function runAfterQueueAction(requested?: AfterQueueAction): Promise<void> 
     logger.info({ action }, 'After-queue action cancelled');
     return;
   }
+  let cmd: string;
+  let args: string[];
   if (action === 'sleep') {
-    spawn('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0'], { windowsHide: true, detached: true });
+    if (process.platform === 'win32') {
+      cmd = 'rundll32.exe';
+      args = ['powrprof.dll,SetSuspendState', '0,1,0'];
+    } else if (process.platform === 'darwin') {
+      cmd = 'pmset';
+      args = ['sleepnow'];
+    } else {
+      cmd = 'systemctl';
+      args = ['suspend'];
+    }
   } else {
-    spawn('shutdown', ['/s', '/t', '0'], { windowsHide: true, detached: true });
+    if (process.platform === 'win32') {
+      cmd = 'shutdown';
+      args = ['/s', '/t', '0'];
+    } else if (process.platform === 'darwin') {
+      cmd = 'osascript';
+      args = ['-e', 'tell app "System Events" to shut down'];
+    } else {
+      cmd = 'systemctl';
+      args = ['poweroff'];
+    }
   }
+  const child = spawn(cmd, args, { windowsHide: true, detached: true, stdio: 'ignore' });
+  child.on('error', (err) => logger.warn({ err, action, cmd }, 'After-queue power action failed'));
+  child.unref();
 }
 
 // ---------------------------------------------------------------- clipboard
@@ -480,6 +517,10 @@ const grabPill = new GrabPillManager({
   getAccelerator: () => settings.get().globalShortcut.accelerator,
   isEnabled: () => settings.get().globalShortcut.enabled,
   onOpenMainWithUrl: (url, action) => {
+    if (isMagnetLink(url)) {
+      requestTorrent({ magnet: url });
+      return;
+    }
     showWindow(action === 'download' ? 'downloads' : 'grab');
     send(IPC.clipboardLink, { url, kind: action === 'download' ? 'file' : 'media' });
   },
@@ -527,11 +568,14 @@ app.on('window-all-closed', () => {
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  protocol.handle(MEDIA_PREVIEW_SCHEME, (request) => servePreviewMediaRequest(request, (id) => manager.get(id)));
   mkdirSync(tempRoot, { recursive: true });
-  // Leftover recognition samples from a crash
+  // Leftover recognition samples and runtime cookie copies from a crash
   try {
     for (const entry of readdirSync(tempRoot)) {
-      if (entry.startsWith('recognize-')) rmSync(join(tempRoot, entry), { recursive: true, force: true });
+      if (entry.startsWith('recognize-') || /^cookies-runtime-[0-9a-f-]+\.txt$/i.test(entry)) {
+        rmSync(join(tempRoot, entry), { recursive: true, force: true });
+      }
     }
   } catch {
     // ignore
@@ -556,6 +600,7 @@ app.whenReady().then(() => {
     updater,
     grabPill,
     aria2,
+    isRpcRunning: () => rpcBridge.isRunning(),
     createTransferLink: (itemId) => {
       const ext = settings.get().extension;
       if (!ext.enabled || ext.allowLan !== true) {

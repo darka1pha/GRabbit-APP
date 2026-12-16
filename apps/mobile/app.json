@@ -32,7 +32,10 @@
         "READ_MEDIA_IMAGES",
         "WRITE_EXTERNAL_STORAGE",
         "INTERNET",
-        "REQUEST_INSTALL_PACKAGES"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
       ],
       "intentFilters": [
         {
@@ -48,7 +51,8 @@
         }
       ],
       "blockedPermissions": [
-        "android.permission.SYSTEM_ALERT_WINDOW"
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.REQUEST_INSTALL_PACKAGES"
       ]
     },
     "plugins": [
@@ -58,7 +62,7 @@
         {
           "photosPermission": "Allow GRabbit to access your photos.",
           "savePhotosPermission": "Allow GRabbit to save media to your photos.",
-          "isAccessMediaLocationEnabled": true
+          "isAccessMediaLocationEnabled": false
         }
       ],
       "./plugins/withAndroidFixes",
@@ -80,7 +84,7 @@
       [
         "expo-audio",
         {
-          "recordAudioAndroid": false,
+          "recordAudioAndroid": true,
           "enableBackgroundPlayback": true,
           "enableBackgroundRecording": false
         }

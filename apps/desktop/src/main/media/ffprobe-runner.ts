@@ -45,7 +45,7 @@ export class FFprobeRunner {
 
   private run(args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
-      const child = spawn(getMediaConfig().ffprobePath, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      const child = spawn(getMediaConfig().ffprobePath, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
       let stdout = '';
       child.stdout.on('data', (d: Buffer) => (stdout += d.toString()));
       child.on('close', (code) =>

@@ -22,7 +22,7 @@ env:
 jobs:
   # Everything except the Electron app runs on Linux, which is faster and cheaper
   packages:
-    name: Packages, bot & extension (Linux)
+    name: Packages & bot (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

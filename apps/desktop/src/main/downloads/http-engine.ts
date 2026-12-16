@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, rm, stat, statfs, truncate, writeFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
@@ -267,6 +268,7 @@ export class HttpDownloadTask {
   private active = new Set<SegmentState>();
   private isLegacy = false;
   private segmentSpeeds = new Map<string, { bytes: number; lastCheck: number; speed: number; startTime: number }>();
+  private metaSaveQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly item: DownloadItem,
@@ -304,23 +306,27 @@ export class HttpDownloadTask {
     return headers;
   }
 
-  private async saveMeta(): Promise<void> {
-    if (this.isLegacy) return;
-    const meta: DownloadSidecarMeta = {
-      version: 1,
-      url: this.item.url,
-      totalBytes: this.item.totalBytes,
-      etag: this.item.etag,
-      lastModified: this.item.lastModified,
-      segments: this.item.segments ? this.item.segments.map((s) => ({ ...s })) : [],
+  private saveMeta(): Promise<void> {
+    if (this.isLegacy) return Promise.resolve();
+    const run = async () => {
+      const meta: DownloadSidecarMeta = {
+        version: 1,
+        url: this.item.url,
+        totalBytes: this.item.totalBytes,
+        etag: this.item.etag,
+        lastModified: this.item.lastModified,
+        segments: this.item.segments ? this.item.segments.map((s) => ({ ...s })) : [],
+      };
+      const tmp = `${this.metaPath}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(tmp, JSON.stringify(meta), 'utf8');
+        await rename(tmp, this.metaPath);
+      } catch {
+        await rm(tmp, { force: true }).catch(() => undefined);
+      }
     };
-    const tmp = `${this.metaPath}.tmp`;
-    try {
-      await writeFile(tmp, JSON.stringify(meta), 'utf8');
-      await rename(tmp, this.metaPath);
-    } catch {
-      // Best effort sidecar write
-    }
+    this.metaSaveQueue = this.metaSaveQueue.then(run, run);
+    return this.metaSaveQueue;
   }
 
   /** Downloads every segment directly into `${directory}/${fileName}.gdownload`. Returns that path. */
@@ -383,6 +389,7 @@ export class HttpDownloadTask {
       await handle.truncate(item.totalBytes);
       await handle.close();
     }
+    await this.metaSaveQueue;
     await rm(this.metaPath, { force: true });
     return target;
   }

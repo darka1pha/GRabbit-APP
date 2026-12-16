@@ -1,7 +1,14 @@
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { jobMetrics, renderMetrics, runChecks, startHealthServer, type HealthDeps } from '../../src/observability/health-server.js';
+import {
+  createCachedToolProbe,
+  jobMetrics,
+  renderMetrics,
+  runChecks,
+  startHealthServer,
+  type HealthDeps,
+} from '../../src/observability/health-server.js';
 
 function deps(overrides: Partial<HealthDeps> = {}): HealthDeps {
   return {
@@ -64,5 +71,68 @@ describe('health server', () => {
     const metrics = await fetch(url('/metrics'));
     expect(metrics.headers.get('content-type')).toContain('text/plain');
     expect((await fetch(url('/nope'))).status).toBe(404);
+  });
+
+  it('includes tools and queue diagnostics on /healthz and /readyz', async () => {
+    server = await startHealthServer(
+      deps({
+        toolAvailability: async () => ({ ytDlp: true, ffmpeg: true, ffprobe: false }),
+        jobCounts: async () => ({ waiting: 4, active: 2, failed: 1, completed: 99 }),
+      }),
+      0,
+      '127.0.0.1'
+    );
+
+    const healthRes = await fetch(url('/healthz'));
+    expect(healthRes.status).toBe(200);
+    expect(await healthRes.json()).toEqual({
+      status: 'ok',
+      tools: { ytDlp: true, ffmpeg: true, ffprobe: false },
+      queue: { waiting: 4, active: 2, failed: 1 },
+    });
+
+    const readyRes = await fetch(url('/readyz'));
+    expect(readyRes.status).toBe(200);
+    expect(await readyRes.json()).toEqual({
+      status: 'ok',
+      checks: { redis: 'ok', database: 'ok' },
+      tools: { ytDlp: true, ffmpeg: true, ffprobe: false },
+      queue: { waiting: 4, active: 2, failed: 1 },
+    });
+  });
+
+  it('degrades gracefully on /healthz when Redis queue counts fail', async () => {
+    server = await startHealthServer(
+      deps({
+        toolAvailability: () => ({ ytDlp: true, ffmpeg: true, ffprobe: true }),
+        jobCounts: async () => Promise.reject(new Error('Redis ECONNREFUSED')),
+      }),
+      0,
+      '127.0.0.1'
+    );
+
+    const healthRes = await fetch(url('/healthz'));
+    expect(healthRes.status).toBe(200);
+    const body = await healthRes.json();
+    expect(body).toEqual({
+      status: 'ok',
+      tools: { ytDlp: true, ffmpeg: true, ffprobe: true },
+    });
+    expect(body.queue).toBeUndefined();
+  });
+
+  it('createCachedToolProbe resolves false for missing binaries without throwing', async () => {
+    const probe = createCachedToolProbe(
+      {
+        ytDlp: '__nonexistent_yt_dlp_bin__',
+        ffmpeg: '__nonexistent_ffmpeg_bin__',
+        ffprobe: '__nonexistent_ffprobe_bin__',
+      },
+      { ttlMs: 5000, timeoutMs: 500 }
+    );
+    const first = await probe();
+    expect(first).toEqual({ ytDlp: false, ffmpeg: false, ffprobe: false });
+    const second = await probe();
+    expect(second).toBe(first);
   });
 });

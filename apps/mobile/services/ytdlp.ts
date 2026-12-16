@@ -200,9 +200,10 @@ class OnDeviceYtDlp {
       : extractMediaOptionsFromFormats(raw, { includeAudio: true, fallbackStandardQualities: false, withoutFfmpeg });
     const title = raw.title || 'Media';
     const author = raw.uploader || raw.channel;
+    const resolvedUrl = raw.webpage_url || url;
     return {
       platform,
-      url,
+      url: resolvedUrl,
       title,
       artistOrAuthor: author,
       durationSeconds: raw.duration,
@@ -216,13 +217,44 @@ class OnDeviceYtDlp {
           durationSeconds: raw.duration,
           thumbnailUrl: raw.thumbnail,
           platform,
-          url: raw.webpage_url || url,
+          url: resolvedUrl,
           isDownloadable: !raw.is_live,
           unavailableReason: raw.is_live ? 'Live streams cannot be downloaded' : undefined,
           availableOptions,
         },
       ],
     };
+  }
+
+  /**
+   * Resolves a direct playable stream URL using `yt-dlp -g -f <selector>` for in-app preview.
+   * Always requests a single progressive/audio stream (`withoutFfmpeg: true`) so the player
+   * receives one playable URL rather than separate video+audio manifests.
+   */
+  async getDirectStreamUrl(
+    url: string,
+    option: Pick<MediaOption, 'format' | 'qualityId'>,
+    signal?: AbortSignal
+  ): Promise<string> {
+    await this.ready();
+    const { formatSelector } = buildFormatArgs({
+      format: option.format,
+      qualityId: option.qualityId,
+      withoutFfmpeg: true,
+    });
+    const out = await this.run(
+      url,
+      ['-g', '--no-playlist', '--no-warnings', '-f', formatSelector],
+      { signal }
+    );
+    const streamUrl = out
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => /^https?:\/\//i.test(line));
+    if (!streamUrl) {
+      throw new YtDlpError('Could not extract a direct playable stream URL', 'unavailable');
+    }
+    return streamUrl;
   }
 
   private async resolveCollection(url: string, platform: PlatformId, signal?: AbortSignal): Promise<PlatformMetadata> {
@@ -301,7 +333,6 @@ class OnDeviceYtDlp {
     await this.run(
       target,
       downloadArgs({
-        url: target,
         formatSelector,
         outputTemplate: `${dir}media.%(ext)s`,
         pathFile,
@@ -362,7 +393,7 @@ class OnDeviceYtDlp {
       }
 
       const rawPath = `${tmp}sample.pcm`;
-      const res = await this.native().ffmpeg([
+      const ffmpegArgs = [
         '-y',
         '-ss',
         String(Math.max(0, Math.floor(options.startSeconds ?? 0))),
@@ -378,7 +409,25 @@ class OnDeviceYtDlp {
         '-f',
         's16le',
         rawPath,
-      ]);
+      ];
+      const mod = this.native();
+      const ffmpegProcessId = `ffmpeg-${Date.now()}-${++this.runCounter}`;
+      const onAbort = () => mod.cancel(ffmpegProcessId);
+      if (options.signal?.aborted) throw new YtDlpError('Canceled', 'canceled');
+      options.signal?.addEventListener('abort', onAbort);
+      let res: { exitCode: number; err: string };
+      try {
+        res = mod.ffmpegWithId
+          ? await mod.ffmpegWithId(ffmpegProcessId, ffmpegArgs)
+          : await mod.ffmpeg(ffmpegArgs);
+      } catch (err: any) {
+        if (err?.code === 'ERR_CANCELED' || options.signal?.aborted) {
+          throw new YtDlpError('Canceled', 'canceled');
+        }
+        throw err;
+      } finally {
+        options.signal?.removeEventListener('abort', onAbort);
+      }
       if (res.exitCode !== 0) throw new YtDlpError(`Could not decode audio: ${res.err.split('\n').pop()}`, 'other');
       const b64 = await FileSystem.readAsStringAsync(pathToUri(rawPath), { encoding: FileSystem.EncodingType.Base64 });
       return s16leToSamples(base64ToBytes(b64));

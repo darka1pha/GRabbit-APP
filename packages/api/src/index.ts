@@ -120,12 +120,13 @@ export class DesktopRpcClient {
   ): Promise<RpcCallResult<T>> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), init.timeoutMs ?? 4000);
+    const onAbort = () => controller.abort();
     if (init.signal) {
       if (init.signal.aborted) {
         clearTimeout(timeoutId);
         return { ok: false, error: 'Aborted' };
       }
-      init.signal.addEventListener('abort', () => controller.abort(), { once: true });
+      init.signal.addEventListener('abort', onAbort, { once: true });
     }
 
     try {
@@ -144,6 +145,7 @@ export class DesktopRpcClient {
       return { ok: false, error: err instanceof Error ? err.message : 'Request failed' };
     } finally {
       clearTimeout(timeoutId);
+      init.signal?.removeEventListener('abort', onAbort);
     }
   }
 

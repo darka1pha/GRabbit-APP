@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   View,
   Text,
@@ -9,7 +9,9 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { MobileDownloadTask } from '../services/download-manager';
-import { formatBytes, formatSpeed } from '@grabbit/utils';
+import { useTheme } from '../hooks/useTheme';
+import { useI18n } from '../hooks/useI18n';
+import { ThemeColors } from '../constants/theme';
 
 interface SegmentInspectorModalProps {
   visible: boolean;
@@ -18,6 +20,10 @@ interface SegmentInspectorModalProps {
 }
 
 export function SegmentInspectorModal({ visible, task, onClose }: SegmentInspectorModalProps) {
+  const { colors } = useTheme();
+  const { t, isRtl, textDirStyle, formatBytes, formatSpeed } = useI18n();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   if (!task) return null;
 
   const total = task.totalBytes || 1;
@@ -28,18 +34,18 @@ export function SegmentInspectorModal({ visible, task, onClose }: SegmentInspect
       <View style={styles.overlay}>
         <View style={styles.sheet}>
           {/* Header */}
-          <View style={styles.header}>
+          <View style={[styles.header, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
             <View style={{ flex: 1, marginRight: 8 }}>
-              <View style={styles.headerTitleRow}>
-                <Ionicons name="pulse" size={20} color="#38bdf8" />
-                <Text style={styles.title}>Stream Inspector</Text>
+              <View style={[styles.headerTitleRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                <Ionicons name="pulse" size={20} color={colors.accent} />
+                <Text style={styles.title}>{t('dl.inspectSegments')}</Text>
               </View>
-              <Text style={styles.subtitle} numberOfLines={1}>
+              <Text style={[styles.subtitle, textDirStyle]} numberOfLines={1}>
                 {task.title}
               </Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={22} color="#94a3b8" />
+              <Ionicons name="close" size={22} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
@@ -47,32 +53,32 @@ export function SegmentInspectorModal({ visible, task, onClose }: SegmentInspect
             {/* Stat Cards */}
             <View style={styles.statGrid}>
               <View style={styles.statCard}>
-                <Text style={styles.statLabel}>Connection Mode</Text>
-                <Text style={styles.statValue}>1 Stream</Text>
+                <Text style={styles.statLabel}>{t('add.connections')}</Text>
+                <Text style={styles.statValue}>1</Text>
                 <Text style={styles.statSub}>
-                  {task.status === 'downloading' ? 'Active' : task.status}
+                  {task.status === 'downloading' ? t('dl.statusActive') : t(`status.${task.status}` as any)}
                 </Text>
               </View>
 
               <View style={styles.statCard}>
-                <Text style={styles.statLabel}>Progress</Text>
+                <Text style={styles.statLabel}>{t('dl.col.progress')}</Text>
                 <Text style={styles.statValue}>
                   {total > 0 ? Math.min(100, Math.round(((task.receivedBytes || 0) / total) * 100)) : 0}%
                 </Text>
-                <Text style={styles.statSub}>Continuous</Text>
+                <Text style={styles.statSub}>{task.engine === 'ytdlp' ? 'yt-dlp' : 'HTTP'}</Text>
               </View>
 
               <View style={styles.statCard}>
-                <Text style={styles.statLabel}>Live Speed</Text>
+                <Text style={styles.statLabel}>{t('dl.col.speed')}</Text>
                 <Text style={styles.statValue}>{formatSpeed(task.speed) || '0 B/s'}</Text>
-                <Text style={styles.statSub}>Smoothed</Text>
+                <Text style={styles.statSub}>{t('dl.summary.throughput')}</Text>
               </View>
             </View>
 
             {/* Segment Map Visual Timeline Bar */}
             <View style={styles.timelineCard}>
-              <View style={styles.timelineHeader}>
-                <Text style={styles.sectionTitle}>Visual Segment Stream</Text>
+              <View style={[styles.timelineHeader, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                <Text style={styles.sectionTitle}>{t('dl.segments')}</Text>
                 <Text style={styles.timelineMeta}>
                   {formatBytes(task.receivedBytes)} / {formatBytes(task.totalBytes)}
                 </Text>
@@ -104,10 +110,10 @@ export function SegmentInspectorModal({ visible, task, onClose }: SegmentInspect
                             width: `${donePct}%`,
                             backgroundColor:
                               donePct >= 100
-                                ? '#22c55e'
+                                ? colors.success
                                 : isActive
-                                ? '#38bdf8'
-                                : '#334155',
+                                ? colors.accent
+                                : colors.border,
                           },
                         ]}
                       />
@@ -119,12 +125,14 @@ export function SegmentInspectorModal({ visible, task, onClose }: SegmentInspect
 
             {/* Detailed Stream Connection Card */}
             <View style={styles.threadsCard}>
-              <Text style={styles.sectionTitle}>Stream Connection Details</Text>
+              <Text style={[styles.sectionTitle, textDirStyle]}>{t('dl.details')}</Text>
 
               <View style={styles.threadRow}>
                 <View style={styles.threadInfo}>
-                  <View style={styles.threadTitleRow}>
-                    <Text style={styles.threadPartName}>Primary HTTP Stream</Text>
+                  <View style={[styles.threadTitleRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                    <Text style={styles.threadPartName}>
+                      {task.engine === 'ytdlp' ? 'On-Device yt-dlp' : 'Primary HTTP Stream'}
+                    </Text>
                     <View
                       style={[
                         styles.badge,
@@ -145,7 +153,11 @@ export function SegmentInspectorModal({ visible, task, onClose }: SegmentInspect
                             : styles.badgeTextWaiting,
                         ]}
                       >
-                        {task.status === 'completed' ? 'Done' : task.status === 'downloading' ? 'Streaming' : task.status}
+                        {task.status === 'completed'
+                          ? t('dl.statusDone')
+                          : task.status === 'downloading'
+                          ? t('dl.statusActive')
+                          : t(`status.${task.status}` as any)}
                       </Text>
                     </View>
                   </View>
@@ -162,7 +174,7 @@ export function SegmentInspectorModal({ visible, task, onClose }: SegmentInspect
                           styles.threadProgressFill,
                           {
                             width: `${total > 0 ? Math.min(100, Math.round(((task.receivedBytes || 0) / total) * 100)) : 0}%`,
-                            backgroundColor: task.status === 'completed' ? '#22c55e' : '#0284c7',
+                            backgroundColor: task.status === 'completed' ? colors.success : colors.accent,
                           },
                         ]}
                       />
@@ -177,8 +189,8 @@ export function SegmentInspectorModal({ visible, task, onClose }: SegmentInspect
                     </View>
                   </View>
 
-                  <Text style={{ fontSize: 11, color: '#64748b', marginTop: 10, lineHeight: 16 }}>
-                    Mobile runs an honest single HTTP stream with byte-range resume capability to preserve battery life and memory. Multi-connection segmented chunk engines are supported on GRabbit Desktop.
+                  <Text style={[styles.infoNote, textDirStyle]}>
+                    Mobile runs a single stream with byte-range resume to preserve battery life and memory.
                   </Text>
                 </View>
               </View>
@@ -188,7 +200,7 @@ export function SegmentInspectorModal({ visible, task, onClose }: SegmentInspect
           {/* Footer */}
           <View style={styles.footer}>
             <TouchableOpacity style={styles.doneBtn} onPress={onClose}>
-              <Text style={styles.doneBtnText}>Close Inspector</Text>
+              <Text style={styles.doneBtnText}>{t('common.close')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -197,224 +209,230 @@ export function SegmentInspectorModal({ visible, task, onClose }: SegmentInspect
   );
 }
 
-const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: '#000000a6',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: '#0f172a',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: '90%',
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1e293b',
-  },
-  headerTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#ffffff',
-  },
-  subtitle: {
-    fontSize: 12,
-    color: '#94a3b8',
-    marginTop: 2,
-  },
-  closeBtn: {
-    padding: 6,
-  },
-  body: {
-    maxHeight: 520,
-  },
-  bodyContent: {
-    padding: 16,
-    gap: 16,
-  },
-  statGrid: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  statCard: {
-    flex: 1,
-    backgroundColor: '#1e293b',
-    borderRadius: 10,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#334155',
-    alignItems: 'center',
-  },
-  statLabel: {
-    fontSize: 11,
-    color: '#94a3b8',
-  },
-  statValue: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#38bdf8',
-    marginVertical: 4,
-  },
-  statSub: {
-    fontSize: 10,
-    color: '#64748b',
-  },
-  timelineCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 10,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  timelineHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  sectionTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#e2e8f0',
-  },
-  timelineMeta: {
-    fontSize: 12,
-    color: '#94a3b8',
-    fontFamily: 'monospace',
-  },
-  segmentMapTrack: {
-    height: 24,
-    backgroundColor: '#090d16',
-    borderRadius: 6,
-    flexDirection: 'row',
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  segmentChunk: {
-    height: '100%',
-    borderRightWidth: 1,
-    borderColor: '#1e293b',
-    backgroundColor: '#090d16',
-  },
-  segmentFill: {
-    height: '100%',
-  },
-  threadsCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 10,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#334155',
-    gap: 12,
-  },
-  threadRow: {
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#334155',
-  },
-  threadInfo: {
-    gap: 4,
-  },
-  threadTitleRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  threadPartName: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-  threadRange: {
-    fontSize: 11,
-    color: '#94a3b8',
-    fontFamily: 'monospace',
-  },
-  threadProgressContainer: {
-    marginTop: 4,
-    gap: 2,
-  },
-  threadProgressBar: {
-    height: 6,
-    backgroundColor: '#090d16',
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  threadProgressFill: {
-    height: '100%',
-    borderRadius: 3,
-  },
-  threadProgressLabelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  threadProgressBytes: {
-    fontSize: 10,
-    color: '#64748b',
-  },
-  threadProgressPct: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#94a3b8',
-  },
-  badge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 10,
-  },
-  badgeDone: {
-    backgroundColor: '#064e3b',
-  },
-  badgeTextDone: {
-    color: '#4ade80',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  badgeActive: {
-    backgroundColor: '#0369a1',
-  },
-  badgeTextActive: {
-    color: '#38bdf8',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  badgeWaiting: {
-    backgroundColor: '#334155',
-  },
-  badgeTextWaiting: {
-    color: '#94a3b8',
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  badgeText: {},
-  footer: {
-    padding: 16,
-    borderTopWidth: 1,
-    borderTopColor: '#1e293b',
-  },
-  doneBtn: {
-    backgroundColor: '#0284c7',
-    paddingVertical: 12,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  doneBtnText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: 'bold',
-  },
-});
-
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    overlay: {
+      flex: 1,
+      backgroundColor: colors.overlay,
+      justifyContent: 'flex-end',
+    },
+    sheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
+      maxHeight: '90%',
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      padding: 16,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.borderSubtle,
+    },
+    headerTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    title: {
+      fontSize: 18,
+      fontWeight: 'bold',
+      color: colors.textPrimary,
+    },
+    subtitle: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 2,
+    },
+    closeBtn: {
+      padding: 6,
+    },
+    body: {
+      maxHeight: 520,
+    },
+    bodyContent: {
+      padding: 16,
+      gap: 16,
+    },
+    statGrid: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    statCard: {
+      flex: 1,
+      backgroundColor: colors.surfaceSubtle,
+      borderRadius: 10,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+    },
+    statLabel: {
+      fontSize: 11,
+      color: colors.textSecondary,
+    },
+    statValue: {
+      fontSize: 16,
+      fontWeight: 'bold',
+      color: colors.accent,
+      marginVertical: 4,
+    },
+    statSub: {
+      fontSize: 10,
+      color: colors.textMuted,
+    },
+    timelineCard: {
+      backgroundColor: colors.surfaceSubtle,
+      borderRadius: 10,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    timelineHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 8,
+    },
+    sectionTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    timelineMeta: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      fontFamily: 'monospace',
+    },
+    segmentMapTrack: {
+      height: 24,
+      backgroundColor: colors.background,
+      borderRadius: 6,
+      flexDirection: 'row',
+      overflow: 'hidden',
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    segmentChunk: {
+      height: '100%',
+      borderRightWidth: 1,
+      borderColor: colors.borderSubtle,
+      backgroundColor: colors.background,
+    },
+    segmentFill: {
+      height: '100%',
+    },
+    threadsCard: {
+      backgroundColor: colors.surfaceSubtle,
+      borderRadius: 10,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 12,
+    },
+    threadRow: {
+      paddingVertical: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.borderSubtle,
+    },
+    threadInfo: {
+      gap: 4,
+    },
+    threadTitleRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    threadPartName: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    threadRange: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      fontFamily: 'monospace',
+    },
+    threadProgressContainer: {
+      marginTop: 4,
+      gap: 2,
+    },
+    threadProgressBar: {
+      height: 6,
+      backgroundColor: colors.background,
+      borderRadius: 3,
+      overflow: 'hidden',
+    },
+    threadProgressFill: {
+      height: '100%',
+      borderRadius: 3,
+    },
+    threadProgressLabelRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+    },
+    threadProgressBytes: {
+      fontSize: 10,
+      color: colors.textMuted,
+    },
+    threadProgressPct: {
+      fontSize: 10,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    infoNote: {
+      fontSize: 11,
+      color: colors.textMuted,
+      marginTop: 10,
+      lineHeight: 16,
+    },
+    badge: {
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 10,
+    },
+    badgeDone: {
+      backgroundColor: colors.successSubtle,
+    },
+    badgeTextDone: {
+      color: colors.success,
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    badgeActive: {
+      backgroundColor: colors.accentSubtle,
+    },
+    badgeTextActive: {
+      color: colors.accent,
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    badgeWaiting: {
+      backgroundColor: colors.borderSubtle,
+    },
+    badgeTextWaiting: {
+      color: colors.textSecondary,
+      fontSize: 10,
+      fontWeight: '600',
+    },
+    badgeText: {},
+    footer: {
+      padding: 16,
+      borderTopWidth: 1,
+      borderTopColor: colors.borderSubtle,
+    },
+    doneBtn: {
+      backgroundColor: colors.accent,
+      paddingVertical: 12,
+      borderRadius: 8,
+      alignItems: 'center',
+    },
+    doneBtnText: {
+      color: '#ffffff',
+      fontSize: 14,
+      fontWeight: 'bold',
+    },
+  });

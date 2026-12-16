@@ -38,6 +38,8 @@ export interface MediaItem {
   isDownloadable: boolean;
   unavailableReason?: string;
   availableOptions: MediaOption[];
+  /** Available subtitle language codes extracted from yt-dlp metadata (e.g. ['en', 'fa', 'es']). */
+  availableSubtitleLangs?: string[];
 }
 
 export interface PlatformMetadata {

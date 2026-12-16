@@ -345,6 +345,7 @@ export function GrabView({
         {state.kind === 'media' && (
           <ExtrasBar
             extras={extras}
+            availableSubtitleLangs={state.meta.items[0]?.availableSubtitleLangs}
             open={showExtras}
             onToggle={() => setShowExtras((v) => !v)}
             onChange={setExtras}
@@ -465,16 +466,25 @@ export function GrabView({
 
 function ExtrasBar({
   extras,
+  availableSubtitleLangs,
   open,
   onToggle,
   onChange,
 }: {
   extras: MediaExtrasOptions;
+  availableSubtitleLangs?: string[];
   open: boolean;
   onToggle(): void;
   onChange(next: MediaExtrasOptions): void;
 }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const [customSubMode, setCustomSubMode] = useState(false);
+  const langs = availableSubtitleLangs ?? [];
+  const hasDetectedLangs = langs.length > 0;
+  const presetValue = 'en,fa';
+  const isKnownChoice = extras.subtitleLang === presetValue || langs.includes(extras.subtitleLang);
+  const selectValue = customSubMode || !isKnownChoice ? '__custom__' : extras.subtitleLang;
+
   const activeCount =
     (extras.subtitles ? 1 : 0) +
     (extras.embedChapters ? 1 : 0) +
@@ -505,12 +515,50 @@ function ExtrasBar({
           {extras.subtitles && (
             <label className="extras-lang">
               <span className="small muted">{t('grab.subtitleLang')}</span>
-              <input
-                className="input mono"
-                value={extras.subtitleLang}
-                placeholder="en,fa"
-                onChange={(e) => onChange({ ...extras, subtitleLang: e.target.value })}
-              />
+              {hasDetectedLangs ? (
+                <>
+                  <select
+                    className="select sm"
+                    value={selectValue}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__custom__') {
+                        setCustomSubMode(true);
+                      } else {
+                        setCustomSubMode(false);
+                        onChange({ ...extras, subtitleLang: val });
+                      }
+                    }}
+                  >
+                    <option value={presetValue}>
+                      {language === 'fa' ? 'خودکار (en, fa)' : 'Auto (en, fa)'}
+                    </option>
+                    {langs.map((code) => (
+                      <option key={code} value={code}>
+                        {code}
+                      </option>
+                    ))}
+                    <option value="__custom__">
+                      {language === 'fa' ? 'دلخواه…' : 'Custom…'}
+                    </option>
+                  </select>
+                  {selectValue === '__custom__' && (
+                    <input
+                      className="input mono"
+                      value={extras.subtitleLang}
+                      placeholder="en,fa"
+                      onChange={(e) => onChange({ ...extras, subtitleLang: e.target.value })}
+                    />
+                  )}
+                </>
+              ) : (
+                <input
+                  className="input mono"
+                  value={extras.subtitleLang}
+                  placeholder="en,fa"
+                  onChange={(e) => onChange({ ...extras, subtitleLang: e.target.value })}
+                />
+              )}
             </label>
           )}
           <label className="extras-check">
@@ -675,7 +723,7 @@ function SingleMedia({
                 title={directory ?? t('grab.default')}
                 onClick={async () => {
                   const dir = await api.settings.chooseDirectory(directory);
-                  onDirectory(dir ?? undefined);
+                  if (dir) onDirectory(dir);
                 }}
               >
                 <FolderOpen size={14} />
@@ -709,7 +757,12 @@ function Collection({
   const downloadable = meta.items.filter((i) => i.isDownloadable);
   const [selected, setSelected] = useState<Set<string>>(() => new Set(downloadable.map((i) => i.id)));
   const audioOnly = meta.items.every((i) => i.availableOptions.every((o) => o.format === 'audio'));
-  const [format, setFormat] = useState<string>(audioOnly ? (settings?.media.defaultAudioFormat ?? 'mp3') : 'audio:mp3');
+  const defaultAudio = settings?.media.defaultAudioFormat ?? 'mp3';
+  const [format, setFormat] = useState<string>(audioOnly ? defaultAudio : `audio:${defaultAudio}`);
+
+  useEffect(() => {
+    setFormat(audioOnly ? defaultAudio : `audio:${defaultAudio}`);
+  }, [audioOnly, defaultAudio]);
 
   useEffect(() => setSelected(new Set(meta.items.filter((i) => i.isDownloadable).map((i) => i.id))), [meta]);
 
@@ -725,10 +778,14 @@ function Collection({
       ];
 
   function optionFor(): MediaOption {
-    const [kind, quality] = audioOnly ? ['audio', format] : format.split(':');
+    const [kind, quality] = audioOnly
+      ? ['audio', format.includes(':') ? format.split(':')[1] : format]
+      : format.includes(':')
+        ? format.split(':')
+        : ['audio', format];
     return kind === 'audio'
-      ? { format: 'audio', qualityId: quality, label: '', extension: quality }
-      : { format: 'video', qualityId: quality, label: '', extension: 'mp4' };
+      ? { format: 'audio', qualityId: quality || defaultAudio, label: '', extension: quality || defaultAudio }
+      : { format: 'video', qualityId: quality || '1080p', label: '', extension: 'mp4' };
   }
 
   return (
@@ -773,7 +830,7 @@ function Collection({
           title={directory ?? t('grab.default')}
           onClick={async () => {
             const dir = await api.settings.chooseDirectory(directory);
-            onDirectory(dir ?? undefined);
+            if (dir) onDirectory(dir);
           }}
         >
           <FolderOpen size={14} />

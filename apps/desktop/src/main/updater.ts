@@ -228,6 +228,7 @@ export class AutoUpdaterService {
   }
 
   private async downloadFallbackInstaller(url: string, version: string): Promise<void> {
+    let targetPath: string | null = null;
     try {
       this.updateStatus({ state: 'downloading', progressPercent: 0 });
       const res = await fetch(url);
@@ -237,43 +238,64 @@ export class AutoUpdaterService {
 
       const totalBytes = Number(res.headers.get('content-length') || 0);
       const safeFileName = this.fallbackAssetName || `GRabbit-Setup-${version}.exe`;
-      const targetPath = join(tmpdir(), safeFileName);
+      targetPath = join(tmpdir(), safeFileName);
       const fileStream = createWriteStream(targetPath);
+      let streamErr: Error | null = null;
+      const streamFailed = new Promise<never>((_resolve, reject) => {
+        fileStream.on('error', (err) => {
+          streamErr = err;
+          reject(err);
+        });
+      });
+      streamFailed.catch(() => {});
+
       const hasher = createHash('sha256');
       const reader = res.body.getReader();
       let received = 0;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          const buf = Buffer.from(value);
-          fileStream.write(buf);
-          hasher.update(buf);
-          received += value.byteLength;
-          if (totalBytes > 0) {
-            this.updateStatus({
-              state: 'downloading',
-              progressPercent: Math.min(99, Math.round((received / totalBytes) * 100)),
-            });
+      try {
+        while (true) {
+          if (streamErr) throw streamErr;
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            const buf = Buffer.from(value);
+            if (!fileStream.write(buf)) {
+              await Promise.race([
+                new Promise<void>((resolve) => fileStream.once('drain', resolve)),
+                streamFailed,
+              ]);
+            }
+            hasher.update(buf);
+            received += value.byteLength;
+            if (totalBytes > 0) {
+              this.updateStatus({
+                state: 'downloading',
+                progressPercent: Math.min(99, Math.round((received / totalBytes) * 100)),
+              });
+            }
           }
         }
+      } catch (writeErr) {
+        fileStream.destroy();
+        throw writeErr;
       }
 
-      await new Promise<void>((resolve, reject) => {
-        fileStream.end(() => resolve());
-        fileStream.on('error', reject);
-      });
+      await Promise.race([
+        new Promise<void>((resolve) => fileStream.end(resolve)),
+        streamFailed,
+      ]);
 
-      if (this.fallbackChecksumsUrl && this.fallbackAssetName) {
-        const expectedHash = await this.fetchExpectedSha256(this.fallbackChecksumsUrl, this.fallbackAssetName);
-        if (expectedHash) {
-          const actualHash = hasher.digest('hex').toLowerCase();
-          if (actualHash !== expectedHash) {
-            await rm(targetPath, { force: true }).catch(() => {});
-            throw new Error(`Installer checksum verification failed (${safeFileName})`);
-          }
-        }
+      if (!this.fallbackChecksumsUrl || !this.fallbackAssetName) {
+        throw new Error(`Checksum manifest missing for ${safeFileName}`);
+      }
+      const expectedHash = await this.fetchExpectedSha256(this.fallbackChecksumsUrl, this.fallbackAssetName);
+      if (!expectedHash) {
+        throw new Error(`Could not verify SHA-256 checksum for ${safeFileName}`);
+      }
+      const actualHash = hasher.digest('hex').toLowerCase();
+      if (actualHash !== expectedHash) {
+        throw new Error(`Installer checksum verification failed (${safeFileName})`);
       }
 
       this.downloadedInstallerPath = targetPath;
@@ -284,6 +306,9 @@ export class AutoUpdaterService {
         this.quitAndInstall();
       }
     } catch (err) {
+      if (targetPath) {
+        await rm(targetPath, { force: true }).catch(() => {});
+      }
       const message = err instanceof Error ? err.message : String(err);
       this.updateStatus({ state: 'error', error: message });
     }

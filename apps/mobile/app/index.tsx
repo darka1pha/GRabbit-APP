@@ -1,12 +1,16 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   Alert,
+  Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as IntentLauncher from 'expo-intent-launcher';
+import * as Linking from 'expo-linking';
 import { Ionicons } from '@expo/vector-icons';
 import { MediaItem, MediaOption } from '@grabbit/types';
 import { applyDesktopPairing, useShareIntent } from '../hooks/useShareIntent';
@@ -30,6 +34,58 @@ import {
 
 type AppTab = 'grab' | 'downloads' | 'recognize' | 'settings';
 
+const VIDEO_EXTS = new Set(['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', '3gp', 'ts']);
+const AUDIO_EXTS = new Set(['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus', 'wma']);
+
+function isPlayableMediaTask(task: MobileDownloadTask): boolean {
+  const ext = (task.extension || task.fileName.split('.').pop() || '').toLowerCase();
+  if (VIDEO_EXTS.has(ext) || AUDIO_EXTS.has(ext)) return true;
+  return task.category === 'video' || task.category === 'music';
+}
+
+function isVideoMediaTask(task: MobileDownloadTask): boolean {
+  const ext = (task.extension || task.fileName.split('.').pop() || '').toLowerCase();
+  if (VIDEO_EXTS.has(ext)) return true;
+  if (AUDIO_EXTS.has(ext)) return false;
+  return task.category === 'video' || task.format === 'video';
+}
+
+function getMimeTypeForTask(task: MobileDownloadTask): string {
+  const ext = (task.extension || task.fileName.split('.').pop() || '').toLowerCase();
+  const map: Record<string, string> = {
+    pdf: 'application/pdf',
+    zip: 'application/zip',
+    rar: 'application/vnd.rar',
+    '7z': 'application/x-7z-compressed',
+    tar: 'application/x-tar',
+    gz: 'application/gzip',
+    apk: 'application/vnd.android.package-archive',
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    svg: 'image/svg+xml',
+    txt: 'text/plain',
+    csv: 'text/csv',
+    json: 'application/json',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    mp4: 'video/mp4',
+    webm: 'video/webm',
+    mkv: 'video/x-matroska',
+    mp3: 'audio/mpeg',
+    m4a: 'audio/mp4',
+    flac: 'audio/flac',
+    wav: 'audio/wav',
+  };
+  return map[ext] || '*/*';
+}
+
 export default function HomeScreen() {
   const { t, isRtl } = useI18n();
   const { colors } = useTheme();
@@ -42,15 +98,62 @@ export default function HomeScreen() {
   const [playerSource, setPlayerSource] = useState<MediaPlayerSource | null>(null);
 
   const { tasks, activeTasks, startHttpDownload, saveToLibrary } = useDownloads();
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
+
+  // Play or open downloaded task from Downloads view
+  const handlePlayDownloaded = useCallback(
+    (task: MobileDownloadTask) => {
+      if (!isPlayableMediaTask(task)) {
+        void (async () => {
+          try {
+            if (Platform.OS === 'android') {
+              const contentUri = await FileSystem.getContentUriAsync(task.localUri);
+              await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+                data: contentUri,
+                flags: 1, // Intent.FLAG_GRANT_READ_URI_PERMISSION
+                type: getMimeTypeForTask(task),
+              });
+            } else {
+              await Linking.openURL(task.localUri);
+            }
+          } catch (err: any) {
+            Alert.alert(t('dl.error'), err?.message || t('err.UNKNOWN'));
+          }
+        })();
+        return;
+      }
+
+      const canSave =
+        task.category === 'video' ||
+        task.category === 'images' ||
+        (Platform.OS === 'android' && task.category === 'music');
+
+      setPlayerSource({
+        taskId: task.id,
+        uri: task.localUri,
+        title: task.title,
+        author: task.author,
+        thumbnailUrl: task.thumbnailUrl,
+        isVideo: isVideoMediaTask(task),
+        canSaveToLibrary: !task.savedToLibrary && canSave,
+      });
+      setPlayerVisible(true);
+    },
+    [t]
+  );
+
+  const handlePlayDownloadedRef = useRef(handlePlayDownloaded);
+  handlePlayDownloadedRef.current = handlePlayDownloaded;
 
   // Handle incoming notification tap (Item 6.2)
   useEffect(() => {
     const sub = notificationService.onNotificationTap((data) => {
       setActiveTab('downloads');
       if (data?.taskId) {
-        const matchingTask = tasks.find((t) => t.id === data.taskId);
+        const matchingTask = tasksRef.current.find((item) => item.id === data.taskId);
         if (matchingTask && matchingTask.status === 'completed') {
-          handlePlayDownloaded(matchingTask);
+          handlePlayDownloadedRef.current(matchingTask);
         }
       }
     });
@@ -58,7 +161,7 @@ export default function HomeScreen() {
     return () => {
       sub.remove();
     };
-  }, [tasks]);
+  }, []);
 
   // Share Intent & Deep Links (grabbit://pair, grabbit://transfer)
   const handleIncomingShareUrl = useCallback((incomingUrl: string) => {
@@ -144,20 +247,6 @@ export default function HomeScreen() {
     setPlayerVisible(true);
   };
 
-  // Play downloaded task from Downloads view
-  const handlePlayDownloaded = (task: MobileDownloadTask) => {
-    setPlayerSource({
-      taskId: task.id,
-      uri: task.localUri,
-      title: task.title,
-      author: task.author,
-      thumbnailUrl: task.thumbnailUrl,
-      isVideo: task.format === 'video',
-      canSaveToLibrary: !task.savedToLibrary && (task.category === 'video' || task.category === 'images'),
-    });
-    setPlayerVisible(true);
-  };
-
   // Switch to Grab with a query (e.g. from Recognize)
   const handleFindAndDownload = (query: string) => {
     setInitialGrabUrl(query);
@@ -170,7 +259,7 @@ export default function HomeScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+    <SafeAreaView edges={['bottom', 'left', 'right']} style={[styles.container, { backgroundColor: colors.background }]}>
       {/* View Content Stage */}
       <MotionView
         key={activeTab}

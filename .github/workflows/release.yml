@@ -29,11 +29,30 @@ env:
 
 jobs:
   # ==============================================================
-  # 1. Desktop Build (Windows NSIS Installer & Portable Executable)
+  # 1. Desktop Build (Windows, macOS & Linux Standalone Packages)
   # ==============================================================
   build-desktop:
-    name: Build Desktop (Windows x64)
-    runs-on: windows-latest
+    name: Build Desktop (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win32
+            arch: x64
+            label: Windows x64
+            artifact_name: desktop-artifacts-win
+          - os: macos-latest
+            platform: darwin
+            arch: arm64
+            label: macOS arm64
+            artifact_name: desktop-artifacts-mac
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+            label: Linux x64
+            artifact_name: desktop-artifacts-linux
+    runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout repository
@@ -62,11 +81,12 @@ jobs:
       - name: Generate Desktop assets & binaries
         run: |
           node apps/desktop/scripts/make-icon.mjs
-          node apps/desktop/scripts/fetch-binaries.mjs
+          node apps/desktop/scripts/fetch-binaries.mjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}
 
       # Azure Trusted Signing, switched on by setting the AZURE_* secrets and variables below.
       # Signed builds also make electron-updater check the publisher of every downloaded update.
       - name: Configure Windows code signing
+        if: matrix.platform == 'win32'
         shell: bash
         env:
           AZURE_SIGN_ENDPOINT: ${{ vars.AZURE_SIGN_ENDPOINT }}
@@ -111,10 +131,13 @@ jobs:
       - name: Upload Desktop Artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: desktop-artifacts
+          name: ${{ matrix.artifact_name }}
           path: |
             apps/desktop/release/*.exe
-            apps/desktop/release/latest.yml
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            apps/desktop/release/latest*.yml
             apps/desktop/release/*.blockmap
           if-no-files-found: error
 
@@ -224,59 +247,11 @@ jobs:
           if-no-files-found: error
 
   # ==============================================================
-  # 3. Browser Extension Build (Chrome / Edge / Firefox MV3 ZIP)
-  # ==============================================================
-  build-extension:
-    name: Build Chrome Extension (MV3)
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 12.5.1
-
-      - name: Setup Node.js 24
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Generate Extension Icons & Build Extension
-        run: |
-          node apps/desktop/scripts/make-icon.mjs
-          pnpm --filter @grabbit/extension typecheck
-          pnpm --filter @grabbit/extension test
-          pnpm --filter @grabbit/extension build
-
-      - name: Package Extension ZIP
-        run: |
-          VERSION="${RELEASE_TAG#v}"
-          mkdir -p dist-extension
-          (cd packages/extension/dist && zip -r "../../../dist-extension/GRabbit-Chrome-Extension-v${VERSION}.zip" .)
-          cp "dist-extension/GRabbit-Chrome-Extension-v${VERSION}.zip" "dist-extension/GRabbit-Chrome-Extension.zip"
-          (cd packages/extension/dist-firefox && zip -r "../../../dist-extension/GRabbit-Firefox-Extension-v${VERSION}.zip" .)
-          cp "dist-extension/GRabbit-Firefox-Extension-v${VERSION}.zip" "dist-extension/GRabbit-Firefox-Extension.zip"
-
-      - name: Upload Extension Artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: extension-artifacts
-          path: dist-extension/*.zip
-          if-no-files-found: error
-
-  # ==============================================================
-  # 4. Publish Unified GitHub Release
+  # 3. Publish Unified GitHub Release
   # ==============================================================
   publish-release:
     name: Publish Release to GitHub
-    needs: [build-desktop, build-mobile, build-extension]
+    needs: [build-desktop, build-mobile]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -285,11 +260,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Download Desktop Artifacts
+      - name: Download Desktop Artifacts (Windows)
         uses: actions/download-artifact@v8
         with:
-          name: desktop-artifacts
-          path: release-assets/desktop
+          name: desktop-artifacts-win
+          path: release-assets/desktop-win
+
+      - name: Download Desktop Artifacts (macOS)
+        uses: actions/download-artifact@v8
+        with:
+          name: desktop-artifacts-mac
+          path: release-assets/desktop-mac
+
+      - name: Download Desktop Artifacts (Linux)
+        uses: actions/download-artifact@v8
+        with:
+          name: desktop-artifacts-linux
+          path: release-assets/desktop-linux
 
       - name: Download Mobile Artifacts
         uses: actions/download-artifact@v8
@@ -297,22 +284,18 @@ jobs:
           name: mobile-artifacts
           path: release-assets/mobile
 
-      - name: Download Extension Artifacts
-        uses: actions/download-artifact@v8
-        with:
-          name: extension-artifacts
-          path: release-assets/extension
-
       - name: Compute Checksums & Structure Assets
         run: |
           set -euo pipefail
           mkdir -p release-files
           # Every platform must be present: a missing file fails the release instead of shipping without it
-          cp release-assets/desktop/*.exe release-files/
-          cp release-assets/desktop/latest.yml release-files/
-          cp release-assets/desktop/*.blockmap release-files/
+          cp release-assets/desktop-win/*.exe release-files/
+          cp release-assets/desktop-win/latest.yml release-files/
+          cp release-assets/desktop-win/*.blockmap release-files/
+          cp release-assets/desktop-mac/*.dmg release-files/
+          cp release-assets/desktop-linux/*.AppImage release-files/
+          cp release-assets/desktop-linux/*.deb release-files/
           cp release-assets/mobile/*.apk release-files/
-          cp release-assets/extension/*.zip release-files/
 
           cd release-files
           sha256sum -- * > ../SHA256SUMS.txt

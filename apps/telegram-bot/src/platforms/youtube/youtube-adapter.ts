@@ -1,7 +1,9 @@
-import { copyFileSync, existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { extractMediaOptionsFromFormats as coreExtractMediaOptions } from '@grabbit/core/media/ytdlp-options';
 import { COLLECTION_MAX_ITEMS, PLATFORMS } from '../../config/constants.js';
-import { getConfig } from '../../config/env.js';
+import { getConfig, resolveTempDir } from '../../config/env.js';
 import {
   DownloadRequest,
   DownloadResult,
@@ -11,6 +13,33 @@ import {
 } from '../../core/types/platform.js';
 import { YtDlpMetadata, YtDlpRunner } from '../../services/downloads/ytdlp-runner.js';
 import { sanitizeFilename } from '../../security/filename.js';
+
+export const SAFE_SUBTITLE_LANG_REGEX = /^[a-zA-Z0-9._-]{2,16}$/;
+
+export function isValidSubtitleLang(lang: string): boolean {
+  return SAFE_SUBTITLE_LANG_REGEX.test(lang) && !lang.startsWith('-');
+}
+
+/**
+ * Extracts deduplicated subtitle language codes from yt-dlp `subtitles` and `automatic_captions`
+ * maps (manual subtitles first, then auto-generated captions), excluding non-subtitle tracks
+ * such as `live_chat`.
+ */
+export function extractSubtitleLanguages(raw: YtDlpMetadata): string[] {
+  const seen = new Set<string>();
+  const langs: string[] = [];
+
+  for (const source of [raw.subtitles, raw.automatic_captions]) {
+    if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
+    for (const key of Object.keys(source as Record<string, unknown>)) {
+      if (key === 'live_chat' || seen.has(key) || !isValidSubtitleLang(key)) continue;
+      seen.add(key);
+      langs.push(key);
+    }
+  }
+
+  return langs;
+}
 
 export function formatResolutionLabel(height: number): string {
   if (height >= 2160) return `${height}p 4K`;
@@ -42,97 +71,33 @@ export function extractMediaOptionsFromFormats(
   options?: { includeAudio?: boolean; fallbackStandardQualities?: boolean }
 ): MediaOption[] {
   const includeAudio = options?.includeAudio ?? true;
-  const fallbackStandard = options?.fallbackStandardQualities ?? false;
-  const availableOptions: MediaOption[] = [];
+  const coreOptions = coreExtractMediaOptions(raw, {
+    includeAudio,
+    fallbackStandardQualities: options?.fallbackStandardQualities ?? false,
+  });
 
-  // Find best audio size estimate
-  let bestAudioBytes = 0;
-  if (raw.formats && raw.formats.length > 0) {
-    for (const f of raw.formats) {
-      if (f.vcodec === 'none' && f.acodec && f.acodec !== 'none') {
-        const size =
-          f.filesize ||
-          f.filesize_approx ||
-          (f.tbr && raw.duration ? Math.round(((f.tbr * 1000) / 8) * raw.duration) : 0);
-        if (size > bestAudioBytes) {
-          bestAudioBytes = size;
-        }
-      }
-    }
+  const videoOptions = coreOptions.filter((o) => o.format !== 'audio');
+  if (!includeAudio) {
+    return videoOptions;
   }
 
-  if (includeAudio) {
-    availableOptions.push({
-      format: 'audio',
-      qualityId: 'bestaudio',
-      label: 'Audio (MP3)',
-      extension: 'mp3',
-      estimatedSizeBytes: bestAudioBytes || raw.filesize_approx,
-    });
-  }
+  const firstAudio = coreOptions.find((o) => o.format === 'audio');
+  const audioOption: MediaOption = {
+    format: 'audio',
+    qualityId: 'bestaudio',
+    label: 'Audio (MP3)',
+    extension: 'mp3',
+    estimatedSizeBytes: firstAudio?.estimatedSizeBytes || raw.filesize_approx,
+  };
 
-  // Collect ALL distinct video resolutions (144p up to 4K+)
-  if (raw.formats && raw.formats.length > 0) {
-    const heightSizeMap = new Map<number, number>();
-    for (const f of raw.formats) {
-      if (f.height && f.height >= 144 && f.vcodec && f.vcodec !== 'none') {
-        const size =
-          f.filesize ||
-          f.filesize_approx ||
-          (f.tbr && raw.duration ? Math.round(((f.tbr * 1000) / 8) * raw.duration) : 0);
-        const prev = heightSizeMap.get(f.height) || 0;
-        if (size > prev) {
-          heightSizeMap.set(f.height, size);
-        } else if (!heightSizeMap.has(f.height)) {
-          heightSizeMap.set(f.height, 0);
-        }
-      }
-    }
-
-    const sortedHeights = Array.from(heightSizeMap.keys()).sort((a, b) => b - a);
-
-    for (const h of sortedHeights) {
-      const videoBytes = heightSizeMap.get(h) || 0;
-      const estimatedTotal = videoBytes > 0 ? videoBytes + bestAudioBytes : undefined;
-      availableOptions.push({
-        format: 'video',
-        qualityId: `${h}p`,
-        label: formatResolutionLabel(h),
-        extension: 'mp4',
-        estimatedSizeBytes: estimatedTotal,
-      });
-    }
-  }
-
-  if (availableOptions.filter((o) => o.format === 'video').length === 0) {
-    if (fallbackStandard) {
-      for (const h of [1080, 720, 480, 360, 240, 144]) {
-        availableOptions.push({
-          format: 'video',
-          qualityId: `${h}p`,
-          label: formatResolutionLabel(h),
-          extension: 'mp4',
-        });
-      }
-    } else {
-      availableOptions.push({
-        format: 'video',
-        qualityId: 'best',
-        label: 'Best MP4',
-        extension: 'mp4',
-        estimatedSizeBytes: raw.filesize || raw.filesize_approx,
-      });
-    }
-  }
-
-  return availableOptions;
+  return [audioOption, ...videoOptions];
 }
 
 export function resolveYouTubeCookiesPath(): string | undefined {
   const config = getConfig();
   const candidates = [
     config.YOUTUBE_COOKIES_FILE,
-    resolve(process.cwd(), config.TEMP_DIR, 'youtube_cookies.txt'),
+    join(resolveTempDir(), 'youtube_cookies.txt'),
     join(process.cwd(), 'cookies.txt'),
   ].filter(Boolean) as string[];
 
@@ -144,7 +109,7 @@ export function resolveYouTubeCookiesPath(): string | undefined {
   return undefined;
 }
 
-export function getYouTubeYtDlpExtraArgs(): string[] {
+function buildBaseYouTubeArgs(): string[] {
   const config = getConfig();
   const clientList = config.YTDLP_YOUTUBE_CLIENTS || 'default';
   const args: string[] = [
@@ -162,20 +127,64 @@ export function getYouTubeYtDlpExtraArgs(): string[] {
     args.push('--proxy', config.YTDLP_PROXY);
   }
 
+  return args;
+}
+
+/**
+ * Builds YouTube yt-dlp extra arguments with a unique per-invocation runtime copy of the
+ * cookies file (so concurrent yt-dlp runs never race on a shared file). Always invoke `cleanup()`
+ * in a `finally` block after the yt-dlp call finishes.
+ */
+export function createYouTubeYtDlpExtraArgs(): { args: string[]; cleanup: () => void } {
+  const args = buildBaseYouTubeArgs();
+  let runtimeCookiesFile: string | undefined;
+
   const cookiesFile = resolveYouTubeCookiesPath();
   if (cookiesFile) {
-    // Copy master cookies file to a runtime copy so yt-dlp never corrupts or clears the master file on exit
-    const runtimeCookiesFile = resolve(dirname(cookiesFile), 'youtube_cookies_runtime.txt');
+    const tempDir = resolveTempDir();
     let targetFile: string;
     try {
+      mkdirSync(tempDir, { recursive: true });
+      runtimeCookiesFile = join(tempDir, `youtube_cookies_runtime_${randomUUID()}.txt`);
       copyFileSync(cookiesFile, runtimeCookiesFile);
       targetFile = runtimeCookiesFile;
     } catch {
+      runtimeCookiesFile = undefined;
       targetFile = cookiesFile;
     }
     args.push('--cookies', targetFile);
   }
 
+  return {
+    args,
+    cleanup: () => {
+      if (runtimeCookiesFile) {
+        try {
+          rmSync(runtimeCookiesFile, { force: true });
+        } catch {}
+      }
+    },
+  };
+}
+
+/** Runs `fn` with per-invocation YouTube yt-dlp extra args and cleans up any temp cookie copy. */
+export async function withYouTubeYtDlpExtraArgs<T>(
+  fn: (extraArgs: string[]) => Promise<T>
+): Promise<T> {
+  const { args, cleanup } = createYouTubeYtDlpExtraArgs();
+  try {
+    return await fn(args);
+  } finally {
+    cleanup();
+  }
+}
+
+export function getYouTubeYtDlpExtraArgs(): string[] {
+  const args = buildBaseYouTubeArgs();
+  const cookiesFile = resolveYouTubeCookiesPath();
+  if (cookiesFile) {
+    args.push('--cookies', cookiesFile);
+  }
   return args;
 }
 
@@ -185,10 +194,6 @@ export class YouTubeAdapter implements IPlatformAdapter {
 
   constructor(ytdlpRunner?: YtDlpRunner) {
     this.ytdlp = ytdlpRunner || new YtDlpRunner();
-  }
-
-  private getExtraArgs(): string[] {
-    return getYouTubeYtDlpExtraArgs();
   }
 
   public matches(url: string): boolean {
@@ -225,10 +230,8 @@ export class YouTubeAdapter implements IPlatformAdapter {
   }
 
   private async fetchPlaylistMetadata(url: string): Promise<PlatformMetadata> {
-    const { title, uploader, entries } = await this.ytdlp.getPlaylistEntries(
-      url,
-      COLLECTION_MAX_ITEMS,
-      this.getExtraArgs()
+    const { title, uploader, entries } = await withYouTubeYtDlpExtraArgs((extraArgs) =>
+      this.ytdlp.getPlaylistEntries(url, COLLECTION_MAX_ITEMS, extraArgs)
     );
 
     return {
@@ -259,7 +262,9 @@ export class YouTubeAdapter implements IPlatformAdapter {
 
     let raw: YtDlpMetadata;
     try {
-      raw = await this.ytdlp.getMetadata(url, this.getExtraArgs());
+      raw = await withYouTubeYtDlpExtraArgs((extraArgs) =>
+        this.ytdlp.getMetadata(url, extraArgs)
+      );
     } catch (err) {
       // Fallback to YouTube oEmbed when yt-dlp metadata extraction is blocked by bot verification
       try {
@@ -296,6 +301,7 @@ export class YouTubeAdapter implements IPlatformAdapter {
       includeAudio: true,
       fallbackStandardQualities: true,
     });
+    const availableSubtitleLangs = extractSubtitleLanguages(raw);
 
     return {
       platform: this.platformId,
@@ -317,6 +323,7 @@ export class YouTubeAdapter implements IPlatformAdapter {
           isDownloadable: !raw.is_live,
           unavailableReason: raw.is_live ? 'Live streams cannot be downloaded' : undefined,
           availableOptions,
+          ...(availableSubtitleLangs.length > 0 ? { availableSubtitleLangs } : {}),
         },
       ],
       raw,
@@ -324,32 +331,19 @@ export class YouTubeAdapter implements IPlatformAdapter {
   }
 
   public async download(request: DownloadRequest): Promise<DownloadResult> {
-    const isSubtitles = request.format === 'document' && request.qualityId === 'subtitles';
+    const isSubtitles =
+      request.format === 'document' &&
+      (request.qualityId === 'subtitles' || request.qualityId.startsWith('subtitles:'));
+    const requestedSubLang = request.qualityId.startsWith('subtitles:')
+      ? request.qualityId.slice('subtitles:'.length)
+      : '';
+    const subLangs =
+      requestedSubLang && isValidSubtitleLang(requestedSubLang)
+        ? requestedSubLang
+        : 'en.*,fa.*';
     const isAudio = request.format === 'audio';
     const ext = isSubtitles ? 'srt' : isAudio ? 'mp3' : 'mp4';
     const outputTemplate = `${request.outputPath}/%(title).100s-%(id)s.%(ext)s`;
-
-    const extraArgs: string[] = [...this.getExtraArgs()];
-    if (request.timeRange && !isSubtitles) {
-      extraArgs.push('--download-sections', `*${request.timeRange}`);
-    }
-    if (isSubtitles) {
-      extraArgs.push('--write-subs', '--write-auto-subs', '--skip-download', '--sub-format', 'srt', '--sub-langs', 'en.*,fa.*,all');
-    } else if (isAudio) {
-      extraArgs.push(
-        '--embed-metadata',
-        '--extract-audio',
-        '--audio-format',
-        'mp3',
-        '--audio-quality',
-        '0',
-        '--embed-thumbnail',
-        '--convert-thumbnails',
-        'jpg'
-      );
-    } else {
-      extraArgs.push('--embed-metadata', '--merge-output-format', 'mp4');
-    }
 
     let formatSelector: string | undefined = request.qualityId;
     if (isSubtitles) {
@@ -365,13 +359,45 @@ export class YouTubeAdapter implements IPlatformAdapter {
       formatSelector = 'bestvideo+bestaudio/best';
     }
 
-    const downloadedPath = await this.ytdlp.downloadMedia({
-      url: request.url,
-      formatSelector,
-      outputTemplate,
-      extraArgs,
-      onProgress: request.onProgress,
-      signal: request.signal,
+    const downloadedPath = await withYouTubeYtDlpExtraArgs((ytArgs) => {
+      const extraArgs: string[] = [...ytArgs];
+      if (request.timeRange && !isSubtitles) {
+        extraArgs.push('--download-sections', `*${request.timeRange}`);
+      }
+      if (isSubtitles) {
+        extraArgs.push(
+          '--write-subs',
+          '--write-auto-subs',
+          '--skip-download',
+          '--sub-format',
+          'srt',
+          '--sub-langs',
+          subLangs
+        );
+      } else if (isAudio) {
+        extraArgs.push(
+          '--embed-metadata',
+          '--extract-audio',
+          '--audio-format',
+          'mp3',
+          '--audio-quality',
+          '0',
+          '--embed-thumbnail',
+          '--convert-thumbnails',
+          'jpg'
+        );
+      } else {
+        extraArgs.push('--embed-metadata', '--merge-output-format', 'mp4');
+      }
+
+      return this.ytdlp.downloadMedia({
+        url: request.url,
+        formatSelector,
+        outputTemplate,
+        extraArgs,
+        onProgress: request.onProgress,
+        signal: request.signal,
+      });
     });
 
     const safeName = sanitizeFilename(

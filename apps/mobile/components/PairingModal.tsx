@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -36,6 +36,17 @@ export function PairingModal({ visible, onClose, onSuccess }: PairingModalProps)
   const [scanning, setScanning] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
+
+  useEffect(() => {
+    if (visible) {
+      const bridge = mobileSettingsManager.getSettings().desktopBridge;
+      setHost(bridge.host || '');
+      setPort(String(bridge.port || 31542));
+      setToken(bridge.token || '');
+      setTestResult(null);
+      setScanning(false);
+    }
+  }, [visible]);
 
   const applyScannedPayload = (raw: string): boolean => {
     const trimmed = raw.trim();

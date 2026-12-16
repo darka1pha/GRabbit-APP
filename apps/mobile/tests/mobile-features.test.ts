@@ -374,6 +374,34 @@ describe('Mobile App Desktop Feature Parity', () => {
       }
     });
 
+    it('fails closed in APK checksum verification when SHA256SUMS.txt is missing or fetch fails', async () => {
+      const { mobileUpdater } = await import('../services/updater');
+      (mobileUpdater as any).status.checksumsUrl = undefined;
+      await expect((mobileUpdater as any).verifyApkChecksum('/mock/cache/GRabbit-v1.4.0.apk', '1.4.0')).resolves.toBe(false);
+
+      (mobileUpdater as any).status.checksumsUrl = 'https://example.com/SHA256SUMS.txt';
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, { status: 404 }));
+      try {
+        await expect((mobileUpdater as any).verifyApkChecksum('/mock/cache/GRabbit-v1.4.0.apk', '1.4.0')).resolves.toBe(false);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it('guards iOS from downloading APK files in checkAndInstallUpdate', async () => {
+      const { Platform } = await import('react-native');
+      const { mobileUpdater } = await import('../services/updater');
+      const origOs = Platform.OS;
+      (Platform as any).OS = 'ios';
+      try {
+        const res = await mobileUpdater.checkAndInstallUpdate();
+        expect(res.state).toBe('error');
+        expect(res.error).toMatch(/Android/i);
+      } finally {
+        (Platform as any).OS = origOs;
+      }
+    });
+
     it('verifies checksum via incremental hasher without loading entire file at once', async () => {
       const id = await mobileDownloadManager.startHttpDownload({
         url: 'https://example.com/test.bin',

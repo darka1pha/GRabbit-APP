@@ -20,7 +20,6 @@ COPY apps/mobile/package.json ./apps/mobile/
 COPY packages/api/package.json ./packages/api/
 COPY packages/config/package.json ./packages/config/
 COPY packages/core/package.json ./packages/core/
-COPY packages/extension/package.json ./packages/extension/
 COPY packages/schemas/package.json ./packages/schemas/
 COPY packages/types/package.json ./packages/types/
 COPY packages/utils/package.json ./packages/utils/
@@ -77,7 +76,6 @@ COPY apps/mobile/package.json ./apps/mobile/
 COPY packages/api/package.json ./packages/api/
 COPY packages/config/package.json ./packages/config/
 COPY packages/core/package.json ./packages/core/
-COPY packages/extension/package.json ./packages/extension/
 COPY packages/schemas/package.json ./packages/schemas/
 COPY packages/types/package.json ./packages/types/
 COPY packages/utils/package.json ./packages/utils/

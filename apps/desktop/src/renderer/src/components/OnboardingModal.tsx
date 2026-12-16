@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, FolderOpen, Sparkles } from 'lucide-react';
+import { FolderOpen } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
 import { api, useApp } from '../state';
 import type { Language, Theme } from '../../../shared/types';
@@ -7,25 +7,14 @@ import iconUrl from '../assets/icon.png';
 
 export function OnboardingModal({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
-  const { settings, updateSettings, toast } = useApp();
+  const { settings, updateSettings } = useApp();
   const [downloadDir, setDownloadDir] = useState(settings?.downloadDir ?? '');
   const [theme, setTheme] = useState<Theme>(settings?.theme ?? 'system');
   const [language, setLanguage] = useState<Language>(settings?.language ?? 'en');
-  const [copiedToken, setCopiedToken] = useState(false);
-
-  const token = settings?.extension.token ?? '';
 
   async function handleBrowse() {
     const chosen = await api.settings.chooseDirectory(downloadDir);
     if (chosen) setDownloadDir(chosen);
-  }
-
-  function handleCopyToken() {
-    if (!token) return;
-    void navigator.clipboard.writeText(token);
-    setCopiedToken(true);
-    toast(t('dl.copied'), 'success');
-    setTimeout(() => setCopiedToken(false), 2000);
   }
 
   async function handleComplete() {
@@ -105,27 +94,6 @@ export function OnboardingModal({ onClose }: { onClose: () => void }) {
                   فارسی
                 </button>
               </div>
-            </div>
-          </div>
-
-          {/* Step 3: Browser Extension Pairing */}
-          <div className="onboarding-section extension-card">
-            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-              <label className="onboarding-label" style={{ margin: 0 }}>
-                <Sparkles size={16} /> {t('set.extension')}
-              </label>
-              <span className="badge success">Port :{settings?.extension.port ?? 31542}</span>
-            </div>
-            <p className="small muted" style={{ margin: '6px 0 10px' }}>
-              {t('onboarding.extensionDesc') ??
-                'Pair the GRabbit browser extension to intercept downloads and grab media directly from your browser.'}
-            </p>
-            <div className="row" style={{ gap: 8 }}>
-              <input className="input mono small" value={token} readOnly style={{ flex: 1 }} />
-              <button className="btn sm" onClick={handleCopyToken}>
-                {copiedToken ? <Check size={14} /> : <Copy size={14} />}
-                <span>{copiedToken ? t('dl.copied') : t('common.copy')}</span>
-              </button>
             </div>
           </div>
         </div>

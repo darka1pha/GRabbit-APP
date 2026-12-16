@@ -5,7 +5,7 @@
 # GRabbit
 
 **Download anything, faster.**  
-A lightweight, 100% local 32-connection download manager, 4K social media grabber, and Shazam song recognizer for **Windows**, **Android**, and **Chromium Browsers**.
+A lightweight, 100% standalone 32-connection download manager, 4K social media grabber, and Shazam song recognizer for **Windows**, **macOS**, **Linux**, **Android**, and **Telegram** — with no browser extensions or external apps required.
 
 [![Latest Release](https://img.shields.io/github/v/release/darka1pha/GRabbit-APP?style=flat-square&label=Release&color=38bdf8)](https://github.com/darka1pha/GRabbit-APP/releases/latest)
 [![CI Status](https://img.shields.io/github/actions/workflow/status/darka1pha/GRabbit-APP/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/darka1pha/GRabbit-APP/actions/workflows/ci.yml)
@@ -26,8 +26,7 @@ All official builds are compiled automatically via GitHub Actions and published 
 | :--- | :--- | :--- | :--- |
 | **Windows Installer** *(Recommended)* | Full NSIS Setup (`.exe`) | Windows 10 / 11 (64-bit) | [**Download `GRabbit-Setup-1.4.0.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-Setup-1.4.0.exe) |
 | **Windows Portable** | Zero-Install Standalone (`.exe`) | Windows 10 / 11 (64-bit) | [**Download `GRabbit-1.4.0-portable.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-1.4.0-portable.exe) |
-| **Android Mobile App** | Universal APK (`.apk`) | Android 8.0+ / Xiaomi MIUI | [**Download `GRabbit-v1.4.0.apk`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-v1.4.0.apk) |
-| **Browser Extension** | Manifest V3 Unpacked (`.zip`) | Chrome, Edge, Brave, Opera, Firefox | [**Chrome `.zip`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-Chrome-Extension-v1.4.0.zip) · [**Firefox `.zip`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-Firefox-Extension-v1.4.0.zip) |
+| **Android Mobile App** | Universal APK (`.apk`) | Android 8.0+ | [**Download `GRabbit-v1.4.0.apk`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-v1.4.0.apk) |
 | **Checksums** | SHA-256 Hashes (`.txt`) | All Platforms | [**View `SHA256SUMS.txt`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/SHA256SUMS.txt) |
 
 > 📦 Browse all versions and release notes at **[github.com/darka1pha/GRabbit-APP/releases](https://github.com/darka1pha/GRabbit-APP/releases)**.
@@ -40,8 +39,8 @@ All official builds are compiled automatically via GitHub Actions and published 
 | :--- | :--- |
 | **⚡ 32-Connection Segmented Engine** | Splits large HTTP downloads into up to 32 parallel byte-range streams with live per-segment progress, exponential-backoff retries, pause/resume, and bandwidth speed limits. |
 | **🎬 4K / 8K Social Media Grabber** | Powered by pre-bundled `yt-dlp` and `FFmpeg`. Grab video and MP3/M4A audio from **YouTube** (videos, Shorts, playlists), **Instagram** (Reels, posts), **TikTok** (watermark-free), **Spotify**, **SoundCloud**, and **X / Twitter**. |
-| **🎵 Built-In Shazam Song Recognition** | Identify unknown songs from any social media link or local video/audio file using acoustic fingerprinting—complete with cover art and 1-click *Find & Download*. |
-| **🧩 Chrome / Edge / Brave Extension** | Automatically intercepts browser file downloads, injects a floating **Download with GRabbit** button onto web videos, and forwards session cookies over `127.0.0.1:31542`. |
+| **🎵 Built-In Shazam Song Recognition** | Identify unknown songs from any social media link, local audio/video file, or live microphone (Android) using on-device acoustic fingerprinting—complete with cover art and 1-click *Find & Download*. |
+| **🔐 Built-In Sign-In & Media Preview** | Sign in directly inside GRabbit Desktop to capture cookies for age-restricted/private content (no Chrome/Edge needed), pick specific subtitle languages, and preview completed downloads in the built-in player. |
 | **📱 Standalone Android App** | Runs `yt-dlp`, `FFmpeg` and Shazam fingerprinting on the phone itself, so it needs no PC. Share links from YouTube, Instagram, or TikTok via the **Android Share Sheet → GRabbit**, pick any quality up to 4K, play media offline, save to Gallery, or optionally forward downloads to your Desktop over Wi-Fi. |
 | **🗂️ Smart Queues & Night Scheduler** | Organize tasks into custom queues, auto-sort into category subfolders, schedule start/stop hours, verify MD5/SHA-256 checksums, and trigger post-queue Sleep/Shutdown actions. |
 
@@ -55,21 +54,14 @@ All official builds are compiled automatically via GitHub Actions and published 
 3. **Social Video & Audio:** Open **Grab Media**, paste a YouTube, Instagram, TikTok, Spotify, or SoundCloud URL, and select your desired resolution or MP3/M4A audio format.
 4. **Global Quick Grab Shortcut:** Press `Ctrl + Alt + G` anywhere in Windows to open the floating Quick Grab bar without leaving your current window.
 
-### 2. Chrome / Edge / Brave Extension (Unpacked Setup)
-1. Download [**`GRabbit-Chrome-Extension-v1.4.0.zip`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-Chrome-Extension-v1.4.0.zip) and extract (unzip) it to a permanent folder on your computer.
-2. Open `chrome://extensions` in your browser and enable **Developer mode** in the top-right corner.
-3. Click **Load unpacked** (top-left) and select the extracted folder (the folder containing `manifest.json`).
-4. Keep **GRabbit Desktop** running—the extension automatically connects to the local RPC bridge on `http://127.0.0.1:31542` and shows **🟢 Connected**.
-5. Hover over any web video to click **🐰 Download with GRabbit**, or right-click any link/page to send downloads directly to GRabbit.
-
-### 3. Android Mobile App (`.apk`)
+### 2. Android Mobile App (`.apk`)
 1. Download [**`GRabbit-v1.4.0.apk`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-v1.4.0.apk) on your Android device and tap to install *(allow "Install unknown apps" if prompted)*.
 2. **Share from Any App:** While watching a video in YouTube, Instagram, TikTok, or X, tap **Share → GRabbit** to inspect qualities and start downloading immediately.
 3. **Desktop Wi-Fi Sync (Optional):** Go to **Settings → Desktop RPC Bridge**, scan the QR code from Desktop Settings (or enter your PC's local LAN IP and port `31542`), and send heavy downloads straight from your phone to your PC.
 
-### 4. Telegram Bot (`apps/telegram-bot`)
+### 3. Telegram Bot (`apps/telegram-bot`)
 1. Copy `apps/telegram-bot/.env.example` to `apps/telegram-bot/.env` and set `BOT_TOKEN`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and `ADMIN_USER_IDS`.
-2. Start the full stack (Bot + BullMQ + Redis + PostgreSQL + Local Bot API for up to 2 GB files):
+2. For local dev without Docker, run `pnpm --filter @grabbit/telegram-bot run setup:binaries` to download verified `yt-dlp` and `ffmpeg` automatically, or start the full Docker stack:
    ```bash
    cd apps/telegram-bot
    docker compose up -d --build
@@ -89,11 +81,10 @@ GRabbitApp/
 ├── packages/
 │   ├── core/             # Platform detection, URL parsers & byte-segment calculation
 │   ├── api/              # Typed HTTP & RPC client abstractions
-│   ├── types/            # Shared TypeScript interfaces across Desktop, Mobile & Extension
+│   ├── types/            # Shared TypeScript interfaces across Desktop, Mobile & Bot
 │   ├── schemas/          # Runtime Zod validation schemas
 │   ├── utils/            # Formatting, speed/ETA math & filename sanitization
-│   ├── config/           # Shared constants, default ports & file extension presets
-│   └── extension/        # Manifest V3 browser extension (Chrome, Edge, Brave, Firefox)
+│   └── config/           # Shared constants, default ports & file extension presets
 │
 ├── docs/                 # Official Landing Page (https://grabbit.darkalpha.ir) & Architecture docs
 └── .github/workflows/    # Automated CI, Multi-Platform Release & GitHub Pages pipelines
@@ -117,14 +108,11 @@ pnpm --filter grabbit-desktop dev
 
 # Launch Mobile app with Expo
 pnpm --filter @grabbit/mobile start
-
-# Build Browser Extension into packages/extension/dist/
-pnpm build:extension
 ```
 
 ### Verification & Production Packaging
 ```bash
-# Typecheck all 10 packages & apps
+# Typecheck all 9 packages & apps
 pnpm typecheck
 
 # Run full unit & integration test suite (Vitest)

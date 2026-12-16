@@ -123,17 +123,37 @@ export class MediaProcessingWorker {
     }
   }
 
+  private async runWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) {
+      throw new JobCancelledError('aborted');
+    }
+    let onAbort: (() => void) | undefined;
+    const abortPromise = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(new JobCancelledError('aborted'));
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([promise, abortPromise]);
+    } finally {
+      if (onAbort) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    }
+  }
+
   public async processJob(job: Job<MediaJobPayload>): Promise<void> {
     const payload = job.data;
     const config = getConfig();
     const jobDir = this.tempStorage.createJobDirectory(payload.jobId);
     const abortController = new AbortController();
+    const timeoutSignal = AbortSignal.timeout(config.JOB_TIMEOUT_SECONDS * 1000);
+    const jobSignal = AbortSignal.any([abortController.signal, timeoutSignal]);
     MediaProcessingWorker.activeAbortControllers.set(payload.jobId, abortController);
 
     logger.info({ jobId: payload.jobId, url: payload.url }, 'Starting job execution in worker');
 
     try {
-      await this.ensureNotCancelled(payload.jobId, abortController.signal);
+      await this.ensureNotCancelled(payload.jobId, jobSignal);
 
       // 0. Check Telegram file_id cache for instant <0.5s delivery (never for clipped ranges or subtitles)
       if (!payload.timeRange && payload.format !== 'document' && this.mediaCacheRepo && this.delivery.deliverCachedMedia) {
@@ -256,10 +276,10 @@ export class MediaProcessingWorker {
         outputPath: jobDir,
         timeRange: payload.timeRange,
         onProgress,
-        signal: abortController.signal,
+        signal: jobSignal,
       });
 
-      await this.ensureNotCancelled(payload.jobId, abortController.signal);
+      await this.ensureNotCancelled(payload.jobId, jobSignal);
 
       await this.updateStatusCard(
         payload,
@@ -293,7 +313,7 @@ export class MediaProcessingWorker {
       }
       let probeInfo: MediaProbeInfo | undefined;
       try {
-        probeInfo = await this.ffprobe.probe(finalFilePath);
+        probeInfo = await this.ffprobe.probe(finalFilePath, jobSignal);
 
         // Check duration limits
         if (probeInfo.durationSeconds && probeInfo.durationSeconds > maxDurationSeconds) {
@@ -307,7 +327,7 @@ export class MediaProcessingWorker {
         if (payload.format === 'video' && finalFilePath.endsWith('.mp4')) {
           const remuxedPath = `${finalFilePath}.stream.mp4`;
           try {
-            await this.ffmpeg.remuxToMp4(finalFilePath, remuxedPath, abortController.signal);
+            await this.ffmpeg.remuxToMp4(finalFilePath, remuxedPath, jobSignal);
             finalFilePath = remuxedPath;
           } catch (remuxErr) {
             if (remuxErr instanceof JobCancelledError) throw remuxErr;
@@ -321,7 +341,7 @@ export class MediaProcessingWorker {
                 finalFilePath,
                 candidateThumb,
                 1,
-                abortController.signal
+                jobSignal
               );
               if (existsSync(candidateThumb)) {
                 thumbnailPath = candidateThumb;
@@ -341,7 +361,7 @@ export class MediaProcessingWorker {
         ) {
           const candidateCover = join(jobDir, 'cover.jpg');
           try {
-            await this.ffmpeg.extractCoverArt(finalFilePath, candidateCover, abortController.signal);
+            await this.ffmpeg.extractCoverArt(finalFilePath, candidateCover, jobSignal);
             if (existsSync(candidateCover)) {
               thumbnailPath = candidateCover;
             }
@@ -356,7 +376,7 @@ export class MediaProcessingWorker {
         logger.warn({ probeErr }, 'FFprobe validation skipped or failed');
       }
 
-      await this.ensureNotCancelled(payload.jobId, abortController.signal);
+      await this.ensureNotCancelled(payload.jobId, jobSignal);
 
       // 5. Update status to UPLOADING
       await this.jobRepo.updateJobStatus(payload.jobId, 'uploading', {
@@ -374,20 +394,23 @@ export class MediaProcessingWorker {
       // Artist for the audio player: adapter-provided, else the file's embedded tag
       const performer = downloadResult.author || probeInfo?.tagArtist;
 
-      const deliveryResult = await this.delivery.deliverMedia({
-        chatId: payload.chatId,
-        filePath: finalFilePath,
-        fileName: downloadResult.fileName,
-        format: payload.format,
-        title: payload.title,
-        performerOrAuthor: performer,
-        durationSeconds: resolvedDuration,
-        width: probeInfo?.width,
-        height: probeInfo?.height,
-        thumbnailPath,
-        locale: payload.locale,
-        maxSizeBytes: maxFileSizeBytes,
-      });
+      const deliveryResult = await this.runWithSignal(
+        this.delivery.deliverMedia({
+          chatId: payload.chatId,
+          filePath: finalFilePath,
+          fileName: downloadResult.fileName,
+          format: payload.format,
+          title: payload.title,
+          performerOrAuthor: performer,
+          durationSeconds: resolvedDuration,
+          width: probeInfo?.width,
+          height: probeInfo?.height,
+          thumbnailPath,
+          locale: payload.locale,
+          maxSizeBytes: maxFileSizeBytes,
+        }),
+        jobSignal
+      );
 
       // Save Telegram file_id in cache for future instant deliveries (skip clips and subtitle docs)
       if (!payload.timeRange && payload.format !== 'document' && deliveryResult?.telegramFileId && this.mediaCacheRepo) {
@@ -423,7 +446,12 @@ export class MediaProcessingWorker {
       );
 
       logger.info({ jobId: payload.jobId }, 'Job completed and delivered successfully');
-    } catch (err) {
+    } catch (rawErr) {
+      const timedOut = timeoutSignal.aborted && !abortController.signal.aborted;
+      const err = timedOut
+        ? new DownloadError(`Job timed out after ${config.JOB_TIMEOUT_SECONDS}s`)
+        : rawErr;
+
       if (err instanceof JobCancelledError) {
         logger.info({ jobId: payload.jobId }, 'Job execution aborted due to user cancellation');
         await this.updateStatusCard(

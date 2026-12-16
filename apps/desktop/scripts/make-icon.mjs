@@ -234,14 +234,10 @@ export function renderIcon(size, isForeground = false) {
   return encodePng(size, rgba);
 }
 
-const extIconsDir = join(root, '..', '..', 'packages', 'extension', 'icons');
 const outputs = [
   [join(root, 'build', 'icon.png'), 512],
   [join(root, 'resources', 'icon.png'), 256],
   [join(root, 'src', 'renderer', 'src', 'assets', 'icon.png'), 64],
-  [join(extIconsDir, 'icon-128.png'), 128],
-  [join(extIconsDir, 'icon-48.png'), 48],
-  [join(extIconsDir, 'icon-16.png'), 16],
 ];
 for (const [path, size] of outputs) {
   mkdirSync(dirname(path), { recursive: true });

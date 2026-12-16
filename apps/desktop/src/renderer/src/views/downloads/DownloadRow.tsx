@@ -4,6 +4,7 @@ import type { DownloadItem } from '../../../../shared/types';
 import { errorText, useI18n, type MessageKey } from '../../i18n';
 import { formatBytes, formatDate, formatEta, formatPercent, formatSpeed, getStatusTone } from '../../format';
 import { FileIcon, ProgressBar } from '../../components/ui';
+import { isPreviewableMedia } from '../../components/MediaPreviewModal';
 import { useLiveDownload } from '../../downloads-store';
 import { type DensityOption, ACTIVE, fraction, isFolderDownload, canResume, safeHostname } from './model';
 
@@ -14,6 +15,7 @@ export interface RowActions {
   contextMenu(e: React.MouseEvent, item: DownloadItem): void;
   toggle(item: DownloadItem): void;
   openFile(item: DownloadItem): void;
+  preview?(item: DownloadItem): void;
   openFolder(item: DownloadItem): void;
   remove(item: DownloadItem): void;
   sendToMobile?(item: DownloadItem): void;
@@ -210,6 +212,16 @@ export const DownloadRow = memo(function DownloadRow({
         <div className="row-actions">
           {item.status === 'completed' ? (
             <>
+              {isPreviewableMedia(item) && (
+                <button
+                  className="btn ghost sm icon"
+                  title={language === 'fa' ? 'پخش داخلی' : 'Preview'}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => actions.preview?.(item)}
+                >
+                  <Play size={15} />
+                </button>
+              )}
               <button
                 className="btn ghost sm icon"
                 title={t('dl.open')}

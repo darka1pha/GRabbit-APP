@@ -1,9 +1,8 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { getConfig } from '../../config/env.js';
 import { JobCancelledError, ProcessingError } from '../../core/errors/domain-errors.js';
 import { logger } from '../../observability/logger.js';
+import { resolveLocalBinary } from './binary-resolver.js';
 
 export type AudioContainer = 'mp3' | 'm4a';
 
@@ -15,14 +14,7 @@ export class FFmpegRunner {
 
   constructor(binaryPath?: string) {
     const configured = binaryPath || getConfig().FFMPEG_PATH;
-    if (configured === 'ffmpeg') {
-      const localBin = join(process.cwd(), 'bin', 'ffmpeg.exe');
-      if (existsSync(localBin)) {
-        this.binaryPath = localBin;
-        return;
-      }
-    }
-    this.binaryPath = configured;
+    this.binaryPath = resolveLocalBinary(configured, 'ffmpeg');
   }
 
   public async remuxToMp4(
@@ -71,7 +63,7 @@ export class FFmpegRunner {
   }
 
   /**
-   * Extracts a short normalized audio clip optimized for music fingerprinting/recognition.
+   * Decodes a short mono 16 kHz signed 16-bit LE PCM clip optimized for Shazam fingerprinting.
    * Grabs up to `durationSeconds` (default 15s) starting from `startSeconds` (default 0).
    */
   public async extractAudioSampleForRecognition(
@@ -92,17 +84,15 @@ export class FFmpegRunner {
       inputPath,
       '-vn',
       '-ac',
-      '1', // mono
+      '1',
       '-ar',
-      '44100', // 44.1kHz
-      '-codec:a',
-      'libmp3lame',
-      '-b:a',
-      '128k',
+      '16000',
+      '-f',
+      's16le',
       outputPath,
     ];
 
-    logger.debug({ args, inputPath, outputPath }, 'Executing FFmpeg audio sampling for recognition');
+    logger.debug({ args, inputPath, outputPath }, 'Executing FFmpeg PCM decoding for recognition');
     await this.runProcess(args, signal);
     return outputPath;
   }
@@ -213,7 +203,7 @@ export class FFmpegRunner {
         return;
       }
 
-      const child = spawn(this.binaryPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(this.binaryPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
       let stderr = '';
       let isAborted = false;
 

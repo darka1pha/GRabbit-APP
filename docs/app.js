@@ -38,9 +38,13 @@ async function syncLatestRelease() {
         document.querySelectorAll('.js-dl-android').forEach((el) => (el.href = url));
         const sizeEl = document.getElementById('size-android-apk');
         if (sizeEl && sizeStr) sizeEl.textContent = sizeStr;
-      } else if (/Extension-v.*\.zip$/i.test(name)) {
-        document.querySelectorAll('.js-dl-extension').forEach((el) => (el.href = url));
-        const sizeEl = document.getElementById('size-chrome-ext');
+      } else if (/\.dmg$/i.test(name)) {
+        document.querySelectorAll('.js-dl-macos').forEach((el) => (el.href = url));
+        const sizeEl = document.getElementById('size-macos');
+        if (sizeEl && sizeStr) sizeEl.textContent = sizeStr;
+      } else if (/\.AppImage$/i.test(name)) {
+        document.querySelectorAll('.js-dl-linux').forEach((el) => (el.href = url));
+        const sizeEl = document.getElementById('size-linux');
         if (sizeEl && sizeStr) sizeEl.textContent = sizeStr;
       } else if (name === 'SHA256SUMS.txt') {
         document.querySelectorAll('.js-dl-checksums').forEach((el) => (el.href = url));

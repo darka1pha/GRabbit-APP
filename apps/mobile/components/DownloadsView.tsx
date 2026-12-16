@@ -6,6 +6,7 @@ import { Category, CATEGORIES, DownloadItem, DownloadQueue, DownloadsAggregate }
 import { useDownloads } from '../hooks/useDownloads';
 import { MobileDownloadTask } from '../services/download-manager';
 import { mobileBridge } from '../services/bridge';
+import { mobileSettingsManager } from '../services/settings-manager';
 import { MediaCard } from './MediaCard';
 import { SegmentInspectorModal } from './SegmentInspectorModal';
 import { QueueConfigModal } from './QueueConfigModal';
@@ -74,6 +75,18 @@ export function DownloadsView({ onPlayMedia, onOpenInGrab }: DownloadsViewProps)
   } = useDownloads();
 
   const [deviceMode, setDeviceMode] = useState<DeviceMode>('local');
+  const [bridgeEnabled, setBridgeEnabled] = useState(
+    mobileSettingsManager.getSettings().desktopBridge.enabled
+  );
+
+  useEffect(() => {
+    return mobileSettingsManager.subscribe((s) => {
+      setBridgeEnabled(s.desktopBridge.enabled);
+      if (!s.desktopBridge.enabled) {
+        setDeviceMode('local');
+      }
+    });
+  }, []);
   const [selectedQueueId, setSelectedQueueId] = useState<string | 'all'>('all');
   const [selectedCategory, setSelectedCategory] = useState<Category | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -687,52 +700,54 @@ export function DownloadsView({ onPlayMedia, onOpenInGrab }: DownloadsViewProps)
           )}
         </View>
 
-        {/* Device Mode Segmented Pill (Local vs Desktop PC) */}
-        <View style={[styles.deviceSwitchBar, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
-          <TouchableOpacity
-            style={[styles.deviceTab, deviceMode === 'local' && styles.deviceTabActive]}
-            onPress={() => {
-              void hapticLight();
-              setDeviceMode('local');
-            }}
-          >
-            <Ionicons
-              name="phone-portrait-outline"
-              size={15}
-              color={deviceMode === 'local' ? '#ffffff' : colors.textSecondary}
-            />
-            <Text
-              style={[
-                styles.deviceTabText,
-                deviceMode === 'local' && styles.deviceTabTextActive,
-              ]}
+        {/* Device Mode Segmented Pill (Local vs Desktop PC) — only shown when paired */}
+        {bridgeEnabled && (
+          <View style={[styles.deviceSwitchBar, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+            <TouchableOpacity
+              style={[styles.deviceTab, deviceMode === 'local' && styles.deviceTabActive]}
+              onPress={() => {
+                void hapticLight();
+                setDeviceMode('local');
+              }}
             >
-              {t('mobile.localDevice')}
-            </Text>
-          </TouchableOpacity>
+              <Ionicons
+                name="phone-portrait-outline"
+                size={15}
+                color={deviceMode === 'local' ? '#ffffff' : colors.textSecondary}
+              />
+              <Text
+                style={[
+                  styles.deviceTabText,
+                  deviceMode === 'local' && styles.deviceTabTextActive,
+                ]}
+              >
+                {t('mobile.localDevice')}
+              </Text>
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.deviceTab, deviceMode === 'desktop' && styles.deviceTabActive]}
-            onPress={() => {
-              void hapticLight();
-              setDeviceMode('desktop');
-            }}
-          >
-            <Ionicons
-              name="desktop-outline"
-              size={15}
-              color={deviceMode === 'desktop' ? '#ffffff' : colors.textSecondary}
-            />
-            <Text
-              style={[
-                styles.deviceTabText,
-                deviceMode === 'desktop' && styles.deviceTabTextActive,
-              ]}
+            <TouchableOpacity
+              style={[styles.deviceTab, deviceMode === 'desktop' && styles.deviceTabActive]}
+              onPress={() => {
+                void hapticLight();
+                setDeviceMode('desktop');
+              }}
             >
-              {t('mobile.desktopPc')}
-            </Text>
-          </TouchableOpacity>
-        </View>
+              <Ionicons
+                name="desktop-outline"
+                size={15}
+                color={deviceMode === 'desktop' ? '#ffffff' : colors.textSecondary}
+              />
+              <Text
+                style={[
+                  styles.deviceTabText,
+                  deviceMode === 'desktop' && styles.deviceTabTextActive,
+                ]}
+              >
+                {t('mobile.desktopPc')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Unified Compact Search + Filters Sheet Trigger */}
         <View style={[styles.searchControlsRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
@@ -904,6 +919,7 @@ export function DownloadsView({ onPlayMedia, onOpenInGrab }: DownloadsViewProps)
     formatBytes,
     pauseAll,
     resumeAll,
+    bridgeEnabled,
     deviceMode,
     searchQuery,
     activeFilterCount,

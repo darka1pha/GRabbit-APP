@@ -2,7 +2,7 @@ import type { PlatformMetadata } from '../../../shared/types';
 import { YtDlpRunner } from '../ytdlp-runner';
 import type { DownloadRequest, DownloadResult, IPlatformAdapter } from './types';
 import { YtDlpSiteAdapter } from './ytdlp-generic';
-import { audioOptions, COLLECTION_MAX_ITEMS } from './youtube';
+import { audioOptions, cleanupCookieArgs, COLLECTION_MAX_ITEMS, cookieArgs } from './youtube';
 
 export class SoundCloudAdapter implements IPlatformAdapter {
   public readonly platformId = 'soundcloud' as const;
@@ -24,7 +24,14 @@ export class SoundCloudAdapter implements IPlatformAdapter {
   public async fetchMetadata(url: string): Promise<PlatformMetadata> {
     if (!SoundCloudAdapter.isSetUrl(url)) return this.single.fetchMetadata(url);
 
-    const { title, uploader, entries } = await this.ytdlp.getPlaylistEntries(url, COLLECTION_MAX_ITEMS);
+    const extraArgs = cookieArgs();
+    let setData: Awaited<ReturnType<YtDlpRunner['getPlaylistEntries']>>;
+    try {
+      setData = await this.ytdlp.getPlaylistEntries(url, COLLECTION_MAX_ITEMS, extraArgs);
+    } finally {
+      cleanupCookieArgs(extraArgs);
+    }
+    const { title, uploader, entries } = setData;
     return {
       platform: this.platformId,
       url,

@@ -303,9 +303,129 @@ describe('Download manager with on-device yt-dlp', () => {
     await vi.waitFor(() => expect(mobileDownloadManager.getTask(id)?.status).toBe('completed'), { timeout: 3000 });
     const task = mobileDownloadManager.getTask(id)!;
     expect(task.engine).toBe('ytdlp');
-    expect(task.localUri).toMatch(new RegExp(`grabbit/${id}_Test Video\\.mp4$`));
+    expect(task.localUri).toMatch(new RegExp(`grabbit/video/${id}_Test Video\\.mp4$`));
     expect(task.receivedBytes).toBe(10000);
     expect(native.execute.mock.calls[0][2]).toContain('bestvideo[height<=720]+bestaudio/best[height<=720]/best');
+  });
+
+  it('resolves Spotify tracks without directStreamUrl so downloads route through on-device yt-dlp + FFmpeg', async () => {
+    const embedHtml = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+      props: {
+        pageProps: {
+          state: {
+            data: {
+              entity: {
+                name: 'Get Lucky',
+                artists: [{ name: 'Daft Punk' }],
+                duration: 248000,
+                coverArt: { sources: [{ url: 'https://i.scdn.co/image/cover', width: 640 }] },
+              },
+            },
+          },
+        },
+      },
+    })}</script>`;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(embedHtml, { status: 200, headers: { 'Content-Type': 'text/html' } })
+    );
+    try {
+      const meta = await mobileBridge.resolveMetadata('https://open.spotify.com/track/69kOkLUCkxIZYexIgSG8rq');
+      expect(meta.platform).toBe('spotify');
+      expect(meta.title).toBe('Get Lucky');
+      expect(meta.artistOrAuthor).toBe('Daft Punk');
+      expect(meta.durationSeconds).toBe(248);
+      expect(meta.items[0].availableOptions.every((o) => !o.directStreamUrl)).toBe(true);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('uses on-device yt-dlp -g for stream preview first', async () => {
+    native.execute.mockResolvedValue({
+      exitCode: 0,
+      out: 'https://rr1---sn.googlevideo.com/videoplayback?id=preview\n',
+      err: '',
+    });
+    const res = await mobileBridge.resolveDirectStreamUrl(
+      'https://www.youtube.com/watch?v=abc123',
+      'youtube',
+      { format: 'video', qualityId: '720p', label: '720p', extension: 'mp4' }
+    );
+    expect(res.streamUrl).toBe('https://rr1---sn.googlevideo.com/videoplayback?id=preview');
+    expect(native.execute.mock.calls[0][2]).toContain('-g');
+  });
+
+  it('resolves plain-text search queries from RecognizeView via ytsearch1:', async () => {
+    native.execute.mockResolvedValue({ exitCode: 0, out: VIDEO_JSON, err: '' });
+    const meta = await mobileBridge.resolveMetadata('Daft Punk - Get Lucky');
+    expect(native.execute.mock.calls[0][1]).toBe('ytsearch1:Daft Punk - Get Lucky');
+    expect(meta.items[0].url).toBe('https://www.youtube.com/watch?v=abc123');
+  });
+
+  it('applies globalSpeedLimitKBps to on-device yt-dlp downloads', async () => {
+    const { mobileSettingsManager } = await import('../services/settings-manager');
+    await mobileSettingsManager.updateSettings({ globalSpeedLimitKBps: 500 });
+    fakeDownload();
+    try {
+      const id = await mobileDownloadManager.startDownload(
+        {
+          id: 'speed-1',
+          title: 'Limited Video',
+          platform: 'youtube',
+          url: 'https://www.youtube.com/watch?v=abc123',
+          isDownloadable: true,
+          availableOptions: [],
+        },
+        { format: 'video', qualityId: '720p', label: '720p', extension: 'mp4' }
+      );
+      await vi.waitFor(() => expect(mobileDownloadManager.getTask(id)?.status).toBe('completed'), { timeout: 3000 });
+      const args = native.execute.mock.calls[0][2];
+      expect(args).toEqual(expect.arrayContaining(['--limit-rate', String(500 * 1024)]));
+    } finally {
+      await mobileSettingsManager.updateSettings({ globalSpeedLimitKBps: 0 });
+    }
+  });
+
+  it('prevents an old cancelled yt-dlp run from clobbering an immediately resumed run', async () => {
+    let rejectFirst!: (err: Error) => void;
+    let callCount = 0;
+    const processIds: string[] = [];
+    native.execute.mockImplementation(async (processId: string, _url: string, args: string[]) => {
+      callCount++;
+      processIds.push(processId);
+      if (callCount === 1) {
+        return new Promise((_resolve, reject) => {
+          rejectFirst = reject;
+        });
+      }
+      const pathFile = args[args.indexOf('--print-to-file') + 2];
+      const dir = pathFile.slice(0, pathFile.lastIndexOf('/') + 1);
+      files.set(`file://${dir}media.mp4`, 'x'.repeat(5000));
+      files.set(`file://${pathFile}`, `${dir}media.mp4\n`);
+      return { exitCode: 0, out: '', err: '' };
+    });
+
+    const id = await mobileDownloadManager.startDownload(
+      {
+        id: 'race-1',
+        title: 'Race Test',
+        platform: 'youtube',
+        url: 'https://www.youtube.com/watch?v=abc123',
+        isDownloadable: true,
+        availableOptions: [],
+      },
+      { format: 'video', qualityId: '720p', label: '720p', extension: 'mp4' }
+    );
+
+    await vi.waitFor(() => expect(callCount).toBe(1));
+    await mobileDownloadManager.pauseDownload(id);
+    await mobileDownloadManager.resumeDownload(id);
+    // Reject the first run AFTER the second run has already started
+    rejectFirst(Object.assign(new Error('Canceled'), { code: 'ERR_CANCELED' }));
+
+    await vi.waitFor(() => expect(mobileDownloadManager.getTask(id)?.status).toBe('completed'), { timeout: 3000 });
+    expect(processIds.length).toBe(2);
+    expect(processIds[0]).not.toBe(processIds[1]);
   });
 });
 

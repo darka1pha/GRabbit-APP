@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -11,6 +11,9 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { DownloadQueue, QueueAfterAction } from '@grabbit/types';
+import { useTheme } from '../hooks/useTheme';
+import { useI18n } from '../hooks/useI18n';
+import { ThemeColors } from '../constants/theme';
 
 interface QueueConfigModalProps {
   visible: boolean;
@@ -27,6 +30,10 @@ export function QueueConfigModal({
   onSave,
   onDelete,
 }: QueueConfigModalProps) {
+  const { colors } = useTheme();
+  const { t, isRtl, textDirStyle } = useI18n();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const isNew = !queue;
   const [name, setName] = useState('');
   const [maxConcurrent, setMaxConcurrent] = useState(2);
@@ -55,7 +62,7 @@ export function QueueConfigModal({
 
   const handleSave = () => {
     if (!name.trim()) {
-      Alert.alert('Required', 'Please enter a queue name');
+      Alert.alert(t('dl.error'), t('queue.name'));
       return;
     }
 
@@ -75,12 +82,12 @@ export function QueueConfigModal({
   const handleDelete = () => {
     if (!queue || queue.id === 'main') return;
     Alert.alert(
-      'Delete Queue',
-      `Are you sure you want to delete "${queue.name}"? Tasks will be moved to the Main Queue.`,
+      t('queue.delete'),
+      t('queue.deleteConfirm'),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: t('common.cancel'), style: 'cancel' },
         {
-          text: 'Delete',
+          text: t('dl.remove'),
           style: 'destructive',
           onPress: () => {
             onDelete?.(queue.id);
@@ -96,13 +103,13 @@ export function QueueConfigModal({
       <View style={styles.overlay}>
         <View style={styles.sheet}>
           {/* Header */}
-          <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Ionicons name="layers-outline" size={20} color="#38bdf8" />
-              <Text style={styles.title}>{isNew ? 'New Download Queue' : 'Configure Queue'}</Text>
+          <View style={[styles.header, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+            <View style={[styles.headerLeft, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+              <Ionicons name="layers-outline" size={20} color={colors.accent} />
+              <Text style={styles.title}>{isNew ? t('queue.new') : t('queue.edit')}</Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={20} color="#94a3b8" />
+              <Ionicons name="close" size={20} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
@@ -110,27 +117,29 @@ export function QueueConfigModal({
           <View style={styles.body}>
             {/* Queue Name */}
             <View style={styles.field}>
-              <Text style={styles.label}>Queue Name</Text>
+              <Text style={[styles.label, textDirStyle]}>{t('queue.name')}</Text>
               <TextInput
-                style={styles.input}
+                style={[styles.input, textDirStyle]}
                 value={name}
                 onChangeText={setName}
                 placeholder="e.g. Night Queue, High Priority"
-                placeholderTextColor="#64748b"
+                placeholderTextColor={colors.textMuted}
                 editable={queue?.id !== 'main'}
               />
             </View>
 
             {/* Max Concurrent Stepper */}
             <View style={styles.field}>
-              <Text style={styles.label}>Max Concurrent Downloads: {maxConcurrent}</Text>
+              <Text style={[styles.label, textDirStyle]}>
+                {t('queue.maxConcurrent')}: {maxConcurrent}
+              </Text>
               <View style={styles.stepperRow}>
                 <TouchableOpacity
                   style={[styles.stepperBtn, maxConcurrent <= 1 && styles.stepperBtnDisabled]}
                   onPress={() => setMaxConcurrent(Math.max(1, maxConcurrent - 1))}
                   disabled={maxConcurrent <= 1}
                 >
-                  <Ionicons name="remove" size={18} color="#ffffff" />
+                  <Ionicons name="remove" size={18} color={colors.textPrimary} />
                 </TouchableOpacity>
 
                 <Text style={styles.stepperValue}>{maxConcurrent}</Text>
@@ -140,50 +149,50 @@ export function QueueConfigModal({
                   onPress={() => setMaxConcurrent(Math.min(8, maxConcurrent + 1))}
                   disabled={maxConcurrent >= 8}
                 >
-                  <Ionicons name="add" size={18} color="#ffffff" />
+                  <Ionicons name="add" size={18} color={colors.textPrimary} />
                 </TouchableOpacity>
               </View>
             </View>
 
             {/* Daily Schedule Card */}
             <View style={styles.scheduleCard}>
-              <View style={styles.scheduleHeader}>
-                <View style={styles.scheduleTitleRow}>
-                  <Ionicons name="time-outline" size={18} color="#38bdf8" />
-                  <Text style={styles.scheduleTitle}>Daily Scheduled Window</Text>
+              <View style={[styles.scheduleHeader, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                <View style={[styles.scheduleTitleRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                  <Ionicons name="time-outline" size={18} color={colors.accent} />
+                  <Text style={styles.scheduleTitle}>{t('queue.schedule')}</Text>
                 </View>
                 <Switch
                   value={scheduleEnabled}
                   onValueChange={setScheduleEnabled}
-                  thumbColor={scheduleEnabled ? '#38bdf8' : '#64748b'}
-                  trackColor={{ false: '#334155', true: '#0284c7' }}
+                  thumbColor={scheduleEnabled ? colors.accent : colors.textMuted}
+                  trackColor={{ false: colors.border, true: colors.accentSubtle }}
                 />
               </View>
 
               {scheduleEnabled && (
                 <View style={styles.timeInputsRow}>
                   <View style={styles.timeInputCol}>
-                    <Text style={styles.timeLabel}>Start At (HH:MM)</Text>
+                    <Text style={[styles.timeLabel, textDirStyle]}>{t('queue.startAt')}</Text>
                     <TextInput
                       style={styles.timeInput}
                       value={startTime}
                       onChangeText={setStartTime}
                       placeholder="02:00"
-                      placeholderTextColor="#64748b"
+                      placeholderTextColor={colors.textMuted}
                       maxLength={5}
                     />
                   </View>
 
-                  <Ionicons name="arrow-forward" size={18} color="#64748b" style={{ marginTop: 18 }} />
+                  <Ionicons name="arrow-forward" size={18} color={colors.textMuted} style={{ marginTop: 18 }} />
 
                   <View style={styles.timeInputCol}>
-                    <Text style={styles.timeLabel}>Stop At (HH:MM)</Text>
+                    <Text style={[styles.timeLabel, textDirStyle]}>{t('queue.stopAt')}</Text>
                     <TextInput
                       style={styles.timeInput}
                       value={stopTime}
                       onChangeText={setStopTime}
                       placeholder="08:00"
-                      placeholderTextColor="#64748b"
+                      placeholderTextColor={colors.textMuted}
                       maxLength={5}
                     />
                   </View>
@@ -193,14 +202,14 @@ export function QueueConfigModal({
 
             {/* Post-Completion Action */}
             <View style={styles.field}>
-              <Text style={styles.label}>After Queue Completes</Text>
+              <Text style={[styles.label, textDirStyle]}>{t('queue.afterQueue')}</Text>
               <View style={styles.actionSegment}>
                 <TouchableOpacity
                   style={[styles.actionBtn, afterQueue === 'stopQueue' && styles.actionBtnActive]}
                   onPress={() => setAfterQueue('stopQueue')}
                 >
                   <Text style={[styles.actionBtnText, afterQueue === 'stopQueue' && styles.actionBtnTextActive]}>
-                    Stop Queue
+                    {t('queue.after.stopQueue')}
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -208,7 +217,7 @@ export function QueueConfigModal({
                   onPress={() => setAfterQueue('none')}
                 >
                   <Text style={[styles.actionBtnText, afterQueue === 'none' && styles.actionBtnTextActive]}>
-                    Keep Running
+                    {t('queue.after.none')}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -216,19 +225,19 @@ export function QueueConfigModal({
           </View>
 
           {/* Footer */}
-          <View style={styles.footer}>
+          <View style={[styles.footer, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
             {!isNew && queue?.id !== 'main' && (
               <TouchableOpacity style={styles.deleteBtn} onPress={handleDelete}>
-                <Ionicons name="trash-outline" size={16} color="#ef4444" />
-                <Text style={styles.deleteBtnText}>Delete</Text>
+                <Ionicons name="trash-outline" size={16} color={colors.error} />
+                <Text style={styles.deleteBtnText}>{t('dl.remove')}</Text>
               </TouchableOpacity>
             )}
             <View style={{ flex: 1 }} />
             <TouchableOpacity style={styles.cancelBtn} onPress={onClose}>
-              <Text style={styles.cancelBtnText}>Cancel</Text>
+              <Text style={styles.cancelBtnText}>{t('common.cancel')}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
-              <Text style={styles.saveBtnText}>Save</Text>
+              <Text style={styles.saveBtnText}>{t('common.save')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -237,201 +246,201 @@ export function QueueConfigModal({
   );
 }
 
-const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: '#000000a6',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: '#0f172a',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1e293b',
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  title: {
-    fontSize: 17,
-    fontWeight: 'bold',
-    color: '#ffffff',
-  },
-  closeBtn: {
-    padding: 4,
-  },
-  body: {
-    padding: 16,
-    gap: 16,
-  },
-  field: {
-    gap: 6,
-  },
-  label: {
-    fontSize: 13,
-    color: '#94a3b8',
-    fontWeight: '600',
-  },
-  input: {
-    backgroundColor: '#1e293b',
-    borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: '#ffffff',
-    fontSize: 14,
-  },
-  stepperRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-  },
-  stepperBtn: {
-    backgroundColor: '#1e293b',
-    borderWidth: 1,
-    borderColor: '#334155',
-    width: 40,
-    height: 40,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepperBtnDisabled: {
-    opacity: 0.4,
-  },
-  stepperValue: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#38bdf8',
-    minWidth: 24,
-    textAlign: 'center',
-  },
-  scheduleCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 10,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#334155',
-    gap: 12,
-  },
-  scheduleHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  scheduleTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  scheduleTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#e2e8f0',
-  },
-  timeInputsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  timeInputCol: {
-    flex: 1,
-    gap: 4,
-  },
-  timeLabel: {
-    fontSize: 11,
-    color: '#94a3b8',
-  },
-  timeInput: {
-    backgroundColor: '#090d16',
-    borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    color: '#ffffff',
-    fontSize: 13,
-    fontFamily: 'monospace',
-    textAlign: 'center',
-  },
-  actionSegment: {
-    flexDirection: 'row',
-    backgroundColor: '#1e293b',
-    borderRadius: 8,
-    padding: 4,
-    borderWidth: 1,
-    borderColor: '#334155',
-    gap: 6,
-  },
-  actionBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 6,
-    alignItems: 'center',
-  },
-  actionBtnActive: {
-    backgroundColor: '#0284c7',
-  },
-  actionBtnText: {
-    fontSize: 12,
-    color: '#94a3b8',
-    fontWeight: '600',
-  },
-  actionBtnTextActive: {
-    color: '#ffffff',
-  },
-  footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    borderTopWidth: 1,
-    borderTopColor: '#1e293b',
-    gap: 10,
-  },
-  deleteBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-  },
-  deleteBtnText: {
-    color: '#ef4444',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  cancelBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 8,
-  },
-  cancelBtnText: {
-    color: '#94a3b8',
-    fontSize: 14,
-  },
-  saveBtn: {
-    backgroundColor: '#0284c7',
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 8,
-  },
-  saveBtnText: {
-    color: '#ffffff',
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
-});
-
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    overlay: {
+      flex: 1,
+      backgroundColor: colors.overlay,
+      justifyContent: 'flex-end',
+    },
+    sheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      padding: 16,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.borderSubtle,
+    },
+    headerLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    title: {
+      fontSize: 17,
+      fontWeight: 'bold',
+      color: colors.textPrimary,
+    },
+    closeBtn: {
+      padding: 4,
+    },
+    body: {
+      padding: 16,
+      gap: 16,
+    },
+    field: {
+      gap: 6,
+    },
+    label: {
+      fontSize: 13,
+      color: colors.textSecondary,
+      fontWeight: '600',
+    },
+    input: {
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      color: colors.textPrimary,
+      fontSize: 14,
+    },
+    stepperRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 16,
+    },
+    stepperBtn: {
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      width: 40,
+      height: 40,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stepperBtnDisabled: {
+      opacity: 0.4,
+    },
+    stepperValue: {
+      fontSize: 18,
+      fontWeight: 'bold',
+      color: colors.accent,
+      minWidth: 24,
+      textAlign: 'center',
+    },
+    scheduleCard: {
+      backgroundColor: colors.surfaceSubtle,
+      borderRadius: 10,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 12,
+    },
+    scheduleHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    scheduleTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    scheduleTitle: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.textPrimary,
+    },
+    timeInputsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 12,
+    },
+    timeInputCol: {
+      flex: 1,
+      gap: 4,
+    },
+    timeLabel: {
+      fontSize: 11,
+      color: colors.textSecondary,
+    },
+    timeInput: {
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      color: colors.textPrimary,
+      fontSize: 13,
+      fontFamily: 'monospace',
+      textAlign: 'center',
+    },
+    actionSegment: {
+      flexDirection: 'row',
+      backgroundColor: colors.surfaceSubtle,
+      borderRadius: 8,
+      padding: 4,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 6,
+    },
+    actionBtn: {
+      flex: 1,
+      paddingVertical: 8,
+      borderRadius: 6,
+      alignItems: 'center',
+    },
+    actionBtnActive: {
+      backgroundColor: colors.accent,
+    },
+    actionBtnText: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      fontWeight: '600',
+    },
+    actionBtnTextActive: {
+      color: '#ffffff',
+    },
+    footer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      padding: 16,
+      borderTopWidth: 1,
+      borderTopColor: colors.borderSubtle,
+      gap: 10,
+    },
+    deleteBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
+    },
+    deleteBtnText: {
+      color: colors.error,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    cancelBtn: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 8,
+    },
+    cancelBtnText: {
+      color: colors.textSecondary,
+      fontSize: 14,
+    },
+    saveBtn: {
+      backgroundColor: colors.accent,
+      paddingHorizontal: 20,
+      paddingVertical: 10,
+      borderRadius: 8,
+    },
+    saveBtnText: {
+      color: '#ffffff',
+      fontWeight: 'bold',
+      fontSize: 14,
+    },
+  });

@@ -8,7 +8,7 @@ import { previewCache } from './preview-cache.js';
 import { PLATFORMS } from '../../config/constants.js';
 import {
   getStandardYouTubeMediaOptions,
-  getYouTubeYtDlpExtraArgs,
+  withYouTubeYtDlpExtraArgs,
 } from '../../platforms/youtube/youtube-adapter.js';
 import { escapeHtml } from '../formatting.js';
 import { logger } from '../../observability/logger.js';
@@ -109,7 +109,9 @@ export function createMusicRecognitionHandler(
       let topYtMatch: any = null;
 
       try {
-        const ytResults = await ytdlp.search(searchTerms, 1, getYouTubeYtDlpExtraArgs());
+        const ytResults = await withYouTubeYtDlpExtraArgs((ytArgs) =>
+          ytdlp.search(searchTerms, 1, ytArgs)
+        );
         if (ytResults && ytResults.length > 0) {
           topYtMatch = ytResults[0];
         }

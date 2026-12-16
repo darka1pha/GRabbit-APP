@@ -63,9 +63,9 @@ export function defaultSettings(): AppSettings {
       instagramSessionId: '',
     },
     extension: {
-      enabled: true,
+      enabled: false,
       port: 31542,
-      token: randomUUID(),
+      token: '',
       autoCapture: true,
       allowLan: false,
     },
@@ -134,13 +134,17 @@ function sanitize(s: AppSettings): AppSettings {
       speedLimitKBps: clamp(s.speedSchedule?.speedLimitKBps ?? 500, 0, 10_000_000, 500),
       days: Array.isArray(s.speedSchedule?.days) ? s.speedSchedule.days : [],
     },
-    extension: {
-      enabled: typeof s.extension?.enabled === 'boolean' ? s.extension.enabled : true,
-      port: clamp(s.extension?.port, 1024, 65535, 31542),
-      token: s.extension?.token?.trim() || d.extension.token,
-      autoCapture: typeof s.extension?.autoCapture === 'boolean' ? s.extension.autoCapture : true,
-      allowLan: typeof s.extension?.allowLan === 'boolean' ? s.extension.allowLan : false,
-    },
+    extension: (() => {
+      const enabled = typeof s.extension?.enabled === 'boolean' ? s.extension.enabled : false;
+      const existingToken = s.extension?.token?.trim() ?? '';
+      return {
+        enabled,
+        port: clamp(s.extension?.port, 1024, 65535, 31542),
+        token: existingToken || (enabled ? randomUUID() : ''),
+        autoCapture: typeof s.extension?.autoCapture === 'boolean' ? s.extension.autoCapture : true,
+        allowLan: typeof s.extension?.allowLan === 'boolean' ? s.extension.allowLan : false,
+      };
+    })(),
     torrent: {
       // Ratio in tenths is plenty: 0, 0.5, 1.0, 2.0...
       seedRatio: Number.isFinite(s.torrent?.seedRatio) ? Math.min(100, Math.max(0, Math.round(s.torrent.seedRatio * 10) / 10)) : 0,
@@ -224,6 +228,7 @@ export class SettingsService {
   public unlockSecrets(): void {
     let next = this.current;
     let hadPlainText = false;
+    let tokenCleared = false;
     for (const secret of SECRETS) {
       const stored = secret.get(next);
       if (!stored) continue;
@@ -237,11 +242,14 @@ export class SettingsService {
         // Another Windows user or machine wrote this file: the value cannot be recovered
         logger.warn({ err }, 'A stored credential could not be decrypted and was cleared');
         next = secret.set(next, '');
+        if (secret === SECRETS[0]) tokenCleared = true;
       }
     }
-    // sanitize() issues a fresh bridge token if the old one was lost
+    if (tokenCleared && !next.extension.token) {
+      next = { ...next, extension: { ...next.extension, token: randomUUID() } };
+    }
     this.current = sanitize(next);
-    if (hadPlainText && this.codec.available()) this.store.save(() => this.forDisk());
+    if ((hadPlainText || tokenCleared) && this.codec.available()) this.store.save(() => this.forDisk());
   }
 
   /** The settings as written to disk: credentials encrypted when the OS can do it. */

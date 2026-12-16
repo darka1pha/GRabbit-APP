@@ -7,7 +7,7 @@ import { formatDuration } from '../../i18n/locale-resolver.js';
 import { escapeHtml, buildMediaCaption } from '../formatting.js';
 import { APP_NAME, BOT_USERNAME } from '../../config/constants.js';
 import { logger } from '../../observability/logger.js';
-import { getYouTubeYtDlpExtraArgs } from '../../platforms/youtube/youtube-adapter.js';
+import { withYouTubeYtDlpExtraArgs } from '../../platforms/youtube/youtube-adapter.js';
 
 export function createInlineQueryHandler(
   mediaCacheRepo?: MediaCacheRepository,
@@ -56,9 +56,9 @@ export function createInlineQueryHandler(
 
       // 2. If user typed a search query and we have room, also query YouTube
       if (rawQuery.length >= 2 && results.length < 10) {
-        const ytResults = await ytdlp
-          .search(rawQuery, 5, getYouTubeYtDlpExtraArgs())
-          .catch(() => []);
+        const ytResults = await withYouTubeYtDlpExtraArgs((ytArgs) =>
+          ytdlp.search(rawQuery, 5, ytArgs)
+        ).catch(() => []);
 
         for (const yt of ytResults) {
           const dur = formatDuration(yt.duration);

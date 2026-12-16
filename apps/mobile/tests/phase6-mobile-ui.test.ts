@@ -129,6 +129,7 @@ describe('Phase 6 — Mobile UI/UX', { timeout: 15000 }, () => {
             body: expect.stringContaining('test.zip'),
             data: expect.objectContaining({ taskId: 't-complete' }),
           }),
+          trigger: expect.objectContaining({ channelId: 'grabbit_downloads' }),
         })
       );
     });

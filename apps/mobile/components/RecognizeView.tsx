@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,15 +10,27 @@ import {
   ActivityIndicator,
   Linking,
   Alert,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import {
+  useAudioRecorder,
+  RecordingPresets,
+  AudioModule,
+  setAudioModeAsync,
+} from 'expo-audio';
+import * as IntentLauncher from 'expo-intent-launcher';
+import * as FileSystem from 'expo-file-system/legacy';
 import { RecognizedTrack } from '@grabbit/types';
 import { mobileRecognizer, RecognitionHistoryItem } from '../services/recognizer';
+import { onDeviceYtDlp } from '../services/ytdlp';
 import { MotionView, PulseMotion } from './motion';
 import { useTheme } from '../hooks/useTheme';
 import { useI18n } from '../hooks/useI18n';
 import { ThemeColors } from '../constants/theme';
 import { hapticLight, hapticSuccess } from '../services/haptics';
+
+const MAX_MIC_RECORDING_SECONDS = 12;
 
 interface RecognizeViewProps {
   onFindAndDownload: (query: string) => void;
@@ -90,16 +102,177 @@ export function RecognizeView({ onFindAndDownload }: RecognizeViewProps) {
 
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [result, setResult] = useState<RecognizedTrack | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<RecognitionHistoryItem[]>([]);
   const [historyQuery, setHistoryQuery] = useState('');
 
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stoppingRef = useRef(false);
+
+  const canFingerprintOnDevice =
+    Platform.OS === 'android' && onDeviceYtDlp.isAvailable() && onDeviceYtDlp.hasFfmpeg();
+
+  const clearRecordTimer = useCallback(() => {
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     void mobileRecognizer.loadHistory().then((h) => setHistory([...h]));
     const unsub = mobileRecognizer.subscribe((h) => setHistory([...h]));
-    return unsub;
-  }, []);
+    return () => {
+      unsub();
+      clearRecordTimer();
+      if (audioRecorder.isRecording) {
+        audioRecorder.stop().catch(() => {});
+      }
+    };
+  }, [audioRecorder, clearRecordTimer]);
+
+  const stopAndIdentifyRecording = useCallback(async () => {
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+    clearRecordTimer();
+    setIsRecording(false);
+    setBusy(true);
+    setError(null);
+
+    let recordedUri: string | null = null;
+    try {
+      await audioRecorder.stop();
+      recordedUri = audioRecorder.uri;
+      if (!recordedUri) {
+        setError(t('rec.noMatch'));
+        return;
+      }
+      const track = await mobileRecognizer.recognizeFromFile(recordedUri);
+      if (!track) {
+        setError(t('rec.noMatch'));
+      } else {
+        void hapticSuccess();
+        setResult(track);
+      }
+    } catch (err: any) {
+      setError(errorText(err));
+    } finally {
+      if (recordedUri) {
+        FileSystem.deleteAsync(recordedUri, { idempotent: true }).catch(() => {});
+      }
+      stoppingRef.current = false;
+      setBusy(false);
+      setRecordingSeconds(0);
+    }
+  }, [audioRecorder, clearRecordTimer, errorText, t]);
+
+  const handleToggleMicListen = async () => {
+    void hapticLight();
+
+    if (isRecording) {
+      await stopAndIdentifyRecording();
+      return;
+    }
+
+    if (Platform.OS !== 'android') {
+      setError('On-device microphone recognition is currently supported on Android devices. Paste a link or song title above instead.');
+      return;
+    }
+
+    if (!onDeviceYtDlp.isAvailable() || !onDeviceYtDlp.hasFfmpeg()) {
+      setError('On-device audio fingerprinting is unavailable because FFmpeg could not start on this device. Paste a link or song title above instead.');
+      return;
+    }
+
+    setError(null);
+    setResult(null);
+
+    try {
+      const perm = await AudioModule.requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        setError('Microphone permission is required to listen for songs.');
+        return;
+      }
+
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+
+      setIsRecording(true);
+      setRecordingSeconds(0);
+      stoppingRef.current = false;
+
+      clearRecordTimer();
+      let elapsed = 0;
+      recordTimerRef.current = setInterval(() => {
+        elapsed += 1;
+        setRecordingSeconds(elapsed);
+        if (elapsed >= MAX_MIC_RECORDING_SECONDS) {
+          void stopAndIdentifyRecording();
+        }
+      }, 1000);
+    } catch (err: any) {
+      clearRecordTimer();
+      setIsRecording(false);
+      setError(errorText(err));
+    }
+  };
+
+  const handlePickLocalFile = async () => {
+    void hapticLight();
+
+    if (Platform.OS !== 'android') {
+      setError('Picking local audio/video files is supported on Android devices.');
+      return;
+    }
+
+    if (!onDeviceYtDlp.isAvailable() || !onDeviceYtDlp.hasFfmpeg()) {
+      setError('On-device file fingerprinting requires FFmpeg support, which is unavailable on this device.');
+      return;
+    }
+
+    setError(null);
+    setResult(null);
+
+    let localTempUri: string | null = null;
+    try {
+      const res = await IntentLauncher.startActivityAsync('android.intent.action.OPEN_DOCUMENT', {
+        type: '*/*',
+        category: 'android.intent.category.OPENABLE',
+        extra: {
+          'android.intent.extra.MIME_TYPES': ['audio/*', 'video/*'],
+        },
+      });
+
+      if (res.resultCode !== IntentLauncher.ResultCode.Success || !res.data) {
+        return;
+      }
+
+      setBusy(true);
+      const cacheRoot = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
+      localTempUri = `${cacheRoot}recognize-pick-${Date.now()}.media`;
+      await FileSystem.copyAsync({ from: res.data, to: localTempUri });
+
+      const track = await mobileRecognizer.recognizeFromFile(localTempUri);
+      if (!track) {
+        setError(t('rec.noMatch'));
+      } else {
+        void hapticSuccess();
+        setResult(track);
+      }
+    } catch (err: any) {
+      setError(errorText(err));
+    } finally {
+      if (localTempUri) {
+        FileSystem.deleteAsync(localTempUri, { idempotent: true }).catch(() => {});
+      }
+      setBusy(false);
+    }
+  };
 
   const filteredHistory = useMemo(() => {
     const q = historyQuery.trim().toLowerCase();
@@ -153,10 +326,14 @@ export function RecognizeView({ onFindAndDownload }: RecognizeViewProps) {
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* Header */}
       <View style={styles.header}>
-        <View style={styles.iconCircle}>
-          {busy ? (
+        <View style={[styles.iconCircle, isRecording && styles.iconCircleRecording]}>
+          {busy || isRecording ? (
             <PulseMotion active>
-              <Ionicons name="musical-notes" size={32} color={colors.accent} />
+              <Ionicons
+                name={isRecording ? 'mic' : 'musical-notes'}
+                size={32}
+                color={isRecording ? colors.error : colors.accent}
+              />
             </PulseMotion>
           ) : (
             <Ionicons name="musical-notes" size={32} color={colors.accent} />
@@ -165,6 +342,56 @@ export function RecognizeView({ onFindAndDownload }: RecognizeViewProps) {
         <Text style={[styles.title, textDirStyle]}>{t('rec.title')}</Text>
         <Text style={[styles.subtitle, textDirStyle]}>{t('rec.subtitle')}</Text>
       </View>
+
+      {/* On-Device Microphone & Local File Actions */}
+      <View style={[styles.quickActionsRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+        <TouchableOpacity
+          style={[
+            styles.quickActionBtn,
+            isRecording && styles.quickActionBtnRecording,
+            busy && styles.identifyBtnDisabled,
+            { flexDirection: isRtl ? 'row-reverse' : 'row' },
+          ]}
+          onPress={() => void handleToggleMicListen()}
+          disabled={busy}
+          accessibilityRole="button"
+          accessibilityLabel={isRecording ? 'Stop and Identify' : 'Listen with Microphone'}
+        >
+          <Ionicons
+            name={isRecording ? 'stop-circle' : 'mic-outline'}
+            size={18}
+            color={isRecording ? '#ffffff' : colors.accent}
+          />
+          <Text style={[styles.quickActionText, isRecording && styles.quickActionTextRecording]}>
+            {isRecording
+              ? `Stop & Identify (${recordingSeconds}s / ${MAX_MIC_RECORDING_SECONDS}s)`
+              : 'Listen (Mic)'}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[
+            styles.quickActionBtn,
+            (busy || isRecording) && styles.identifyBtnDisabled,
+            { flexDirection: isRtl ? 'row-reverse' : 'row' },
+          ]}
+          onPress={() => void handlePickLocalFile()}
+          disabled={busy || isRecording}
+          accessibilityRole="button"
+          accessibilityLabel="Pick Audio or Video File"
+        >
+          <Ionicons name="folder-open-outline" size={18} color={colors.accent} />
+          <Text style={styles.quickActionText}>Pick File</Text>
+        </TouchableOpacity>
+      </View>
+
+      {!canFingerprintOnDevice && (
+        <Text style={[styles.fallbackHint, textDirStyle]}>
+          {Platform.OS !== 'android'
+            ? 'On-device mic & file fingerprinting is available on Android. Paste a URL or title below.'
+            : 'FFmpeg is unavailable on this device; URL/title lookup remains available below.'}
+        </Text>
+      )}
 
       {/* Input row */}
       <View style={styles.inputCard}>
@@ -371,6 +598,44 @@ const createStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'center',
       marginBottom: 6,
+    },
+    iconCircleRecording: {
+      backgroundColor: colors.errorSubtle,
+      borderColor: colors.error,
+    },
+    quickActionsRow: {
+      gap: 10,
+    },
+    quickActionBtn: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.accent,
+      borderRadius: 10,
+      paddingVertical: 12,
+      paddingHorizontal: 10,
+      minHeight: 44,
+    },
+    quickActionBtnRecording: {
+      backgroundColor: colors.error,
+      borderColor: colors.error,
+    },
+    quickActionText: {
+      color: colors.textPrimary,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    quickActionTextRecording: {
+      color: '#ffffff',
+    },
+    fallbackHint: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      textAlign: 'center',
+      marginTop: -10,
     },
     title: {
       fontSize: 22,

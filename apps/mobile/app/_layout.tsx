@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { TouchableOpacity, Text, StyleSheet, Alert, View } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { mobileUpdater, MobileUpdateStatus } from '../services/updater';
+import { mobileSettingsManager } from '../services/settings-manager';
 import { ThemeProvider, useTheme } from '../hooks/useTheme';
 import { useI18n } from '../hooks/useI18n';
 
@@ -190,12 +192,18 @@ function ThemedStack() {
 }
 
 export default function RootLayout() {
+  useEffect(() => {
+    void mobileSettingsManager.loadSettings();
+  }, []);
+
   return (
-    <ThemeProvider>
-      <AppErrorBoundary>
-        <ThemedStack />
-      </AppErrorBoundary>
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <AppErrorBoundary>
+          <ThemedStack />
+        </AppErrorBoundary>
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }
 

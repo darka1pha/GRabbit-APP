@@ -1,6 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library';
-import { AppState, AppStateStatus } from 'react-native';
+import { AppState, AppStateStatus, Platform } from 'react-native';
 import {
   PlatformId,
   MediaFormat,
@@ -13,7 +13,7 @@ import {
   ProbeResult,
   AddHttpDownloadRequest,
 } from '@grabbit/types';
-import { base64ToBytes, createIncrementalHasher, detectCategory } from '@grabbit/utils';
+import { base64ToBytes, createIncrementalHasher, detectCategory, formatBytes } from '@grabbit/utils';
 import { isScheduleWindowActive } from '@grabbit/core';
 import { mobileSettingsManager } from './settings-manager';
 import { mobileBridge } from './bridge';
@@ -72,11 +72,16 @@ export { detectCategory };
 export type DownloadListener = (tasks: MobileDownloadTask[]) => void;
 export type QueueListener = (queues: DownloadQueue[]) => void;
 
+const DEFAULT_MEDIA_USER_AGENT =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
 class MobileDownloadManager {
   private tasks: Map<string, MobileDownloadTask> = new Map();
   private queues: Map<string, DownloadQueue> = new Map();
   private resumables: Map<string, FileSystem.DownloadResumable> = new Map();
   private resolveAborts: Map<string, AbortController> = new Map();
+  private activeRunTokens: Map<string, string> = new Map();
+  private runCounter = 0;
   private taskListeners: Set<DownloadListener> = new Set();
   private queueListeners: Set<QueueListener> = new Set();
   private speedTracking: Map<string, { lastBytes: number; lastTime: number }> = new Map();
@@ -92,6 +97,17 @@ class MobileDownloadManager {
     this.loadState().then(() => {
       this.startSchedulerTicker();
       this.pumpQueues();
+    });
+
+    // React immediately when scheduler or concurrency settings change
+    let prevSchedulerKey = '';
+    mobileSettingsManager.subscribe((s) => {
+      const key = `${s.scheduler?.enabled}:${s.scheduler?.startTime}:${s.scheduler?.stopTime}:${s.maxConcurrent}`;
+      if (prevSchedulerKey && prevSchedulerKey !== key && this.isLoaded) {
+        this.checkQueueSchedules();
+        this.pumpQueues();
+      }
+      prevSchedulerKey = key;
     });
 
     // Flush any pending disk writes immediately when app transitions to background or inactive
@@ -140,6 +156,44 @@ class MobileDownloadManager {
     if (!info.exists) {
       await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
     }
+  }
+
+  private async getDownloadDirForCategory(category: Category): Promise<string> {
+    await this.ensureDir();
+    const settings = mobileSettingsManager.getSettings();
+    const dir = settings.categorySubfolders ? `${this.getBaseDir()}${category}/` : this.getBaseDir();
+    if (settings.categorySubfolders) {
+      const info = await FileSystem.getInfoAsync(dir);
+      if (!info.exists) {
+        await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+      }
+    }
+    return dir;
+  }
+
+  private syncOngoingNotification(force = false) {
+    const active = Array.from(this.tasks.values()).filter((t) => t.status === 'downloading');
+    if (active.length === 0) {
+      notificationService.clearOngoingDownloadNotification().catch(() => {});
+      return;
+    }
+
+    const avgPct = Math.round(
+      (active.reduce((sum, t) => sum + (t.progress || 0), 0) / active.length) * 100
+    );
+    const totalSpeed = active.reduce((sum, t) => sum + (t.speed || 0), 0);
+    const primary = active[0];
+    const speedText = totalSpeed > 0 ? `${formatBytes(totalSpeed)}/s` : primary.stage || undefined;
+
+    notificationService
+      .updateOngoingDownloadNotification(
+        active.length,
+        primary.title || primary.fileName,
+        avgPct,
+        speedText,
+        force
+      )
+      .catch(() => {});
   }
 
   private async loadState() {
@@ -279,6 +333,7 @@ class MobileDownloadManager {
     if (now - last >= 250) {
       this.lastProgressNotifyTime.set(taskId, now);
       this.notifyTasks();
+      this.syncOngoingNotification(false);
       this.schedulePersistTasks(2000);
     }
   }
@@ -394,9 +449,22 @@ class MobileDownloadManager {
     this.checkQueueSchedules();
   }
 
-  private checkQueueSchedules() {
-    const now = new Date();
+  public checkQueueSchedules(now = new Date()) {
     let changed = false;
+
+    const settings = mobileSettingsManager.getSettings();
+    if (settings.scheduler?.enabled && settings.scheduler.startTime) {
+      const globalInWindow = isScheduleWindowActive(settings.scheduler, now);
+      if (globalInWindow) {
+        this.pumpQueues();
+      } else {
+        for (const task of this.tasks.values()) {
+          if (task.status === 'downloading') {
+            void this.pauseDownload(task.id);
+          }
+        }
+      }
+    }
 
     for (const q of this.queues.values()) {
       if (q.scheduler?.enabled && q.scheduler.startTime) {
@@ -411,7 +479,7 @@ class MobileDownloadManager {
           changed = true;
           for (const task of this.tasks.values()) {
             if (task.queueId === q.id && task.status === 'downloading') {
-              this.pauseDownload(task.id);
+              void this.pauseDownload(task.id);
             }
           }
         }
@@ -429,6 +497,14 @@ class MobileDownloadManager {
 
   private pumpQueues() {
     const settings = mobileSettingsManager.getSettings();
+    if (
+      settings.scheduler?.enabled &&
+      settings.scheduler.startTime &&
+      !isScheduleWindowActive(settings.scheduler, new Date())
+    ) {
+      return;
+    }
+
     const globalMax = settings.maxConcurrent || 2;
     const currentlyDownloading = Array.from(this.tasks.values()).filter((t) => t.status === 'downloading');
 
@@ -508,13 +584,13 @@ class MobileDownloadManager {
   // -------------------------------------------------------------------------
 
   async startDownload(item: MediaItem, option: MediaOption, targetQueueId = 'main'): Promise<string> {
-    await this.ensureDir();
-
     const id = `dl-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const safeTitle = item.title.replace(/[/\\?%*:|"<>]/g, '_').trim() || 'media';
     const extension = option.extension || (option.format === 'audio' ? 'mp3' : 'mp4');
     const fileName = `${safeTitle}.${extension}`;
-    const localUri = `${this.getBaseDir()}${id}_${fileName}`;
+    const category: Category = option.format === 'audio' ? 'music' : 'video';
+    const targetDir = await this.getDownloadDirForCategory(category);
+    const localUri = `${targetDir}${id}_${fileName}`;
 
     const totalBytes = option.estimatedSizeBytes && option.estimatedSizeBytes > 0 ? option.estimatedSizeBytes : 0;
     // Mobile runs an honest single-connection HTTP stream
@@ -526,8 +602,6 @@ class MobileDownloadManager {
         part: '0',
       },
     ];
-
-    const category = option.format === 'audio' ? 'music' : 'video';
 
     const task: MobileDownloadTask = {
       id,
@@ -566,8 +640,6 @@ class MobileDownloadManager {
   }
 
   async startHttpDownload(request: AddHttpDownloadRequest): Promise<string> {
-    await this.ensureDir();
-
     const id = `http-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     let fileName = request.fileName;
     if (!fileName) {
@@ -578,9 +650,10 @@ class MobileDownloadManager {
     }
     fileName = fileName.replace(/[/\\?%*:|"<>]/g, '_').trim() || 'download.bin';
     const extension = fileName.split('.').pop() || 'bin';
-    const localUri = `${this.getBaseDir()}${id}_${fileName}`;
-
     const category = request.category || detectCategory(fileName);
+    const targetDir = await this.getDownloadDirForCategory(category);
+    const localUri = `${targetDir}${id}_${fileName}`;
+
     const totalBytes = 0; // Unknown until HEAD probe or download response reports Content-Length
     // Mobile runs an honest single-connection HTTP stream
     const segments: SegmentState[] = [
@@ -648,15 +721,21 @@ class MobileDownloadManager {
   // -------------------------------------------------------------------------
 
   private async executeDownload(task: MobileDownloadTask) {
+    const runToken = `${task.id}-${Date.now()}-${++this.runCounter}`;
+    this.activeRunTokens.set(task.id, runToken);
+    const isCurrentRun = () => this.activeRunTokens.get(task.id) === runToken;
+
     try {
       task.status = 'downloading';
       task.connections = 1;
       task.activeConnections = 1;
       this.speedTracking.set(task.id, { lastBytes: task.receivedBytes, lastTime: Date.now() });
       this.notifyTasks();
+      this.syncOngoingNotification(true);
       this.persistTasksImmediately();
 
       const downloadCallback = (downloadProgress: FileSystem.DownloadProgressData) => {
+        if (!isCurrentRun()) return;
         const received = downloadProgress.totalBytesWritten;
         const total = downloadProgress.totalBytesExpectedToWrite > 0
           ? downloadProgress.totalBytesExpectedToWrite
@@ -706,7 +785,7 @@ class MobileDownloadManager {
       // On-device yt-dlp downloads and merges social media itself (Android builds)
       if (task.kind === 'media' && !task.streamUrl && onDeviceYtDlp.isAvailable()) {
         task.engine = 'ytdlp';
-        await this.executeYtDlpDownload(task);
+        await this.executeYtDlpDownload(task, runToken);
         return;
       }
 
@@ -728,6 +807,7 @@ class MobileDownloadManager {
             },
             resolveAbort.signal
           );
+          if (!isCurrentRun()) return;
           targetUrl = resolved.streamUrl;
           task.streamUrl = resolved.streamUrl;
           if (resolved.sizeBytes && resolved.sizeBytes > 0) {
@@ -737,14 +817,18 @@ class MobileDownloadManager {
             task.headers = { ...(task.headers || {}), ...resolved.headers };
           }
         } finally {
-          this.resolveAborts.delete(task.id);
+          if (this.resolveAborts.get(task.id) === resolveAbort) {
+            this.resolveAborts.delete(task.id);
+          }
         }
-        if ((task.status as string) !== 'downloading') {
+        if (!isCurrentRun() || (task.status as string) !== 'downloading') {
           return;
         }
       }
 
+      const hasUserAgent = Object.keys(task.headers || {}).some((k) => k.toLowerCase() === 'user-agent');
       const requestHeaders: Record<string, string> = {
+        ...(task.kind === 'media' && !hasUserAgent ? { 'User-Agent': DEFAULT_MEDIA_USER_AGENT } : {}),
         ...(task.headers || {}),
         ...(task.referrer ? { Referer: task.referrer } : {}),
       };
@@ -758,6 +842,7 @@ class MobileDownloadManager {
         savedResumeData
       );
 
+      if (!isCurrentRun()) return;
       this.resumables.set(task.id, resumable);
       let result: FileSystem.FileSystemDownloadResult | undefined;
       if (savedResumeData && typeof resumable.resumeAsync === 'function') {
@@ -766,7 +851,7 @@ class MobileDownloadManager {
         } catch {
           result = undefined;
         }
-        if (!result && (task.status as string) === 'downloading') {
+        if (!result && isCurrentRun() && (task.status as string) === 'downloading') {
           task.resumeData = undefined;
           const freshResumable = FileSystem.createDownloadResumable(
             targetUrl,
@@ -781,7 +866,7 @@ class MobileDownloadManager {
         result = await resumable.downloadAsync();
       }
 
-      if ((task.status as string) !== 'downloading') {
+      if (!isCurrentRun() || (task.status as string) !== 'downloading') {
         return;
       }
 
@@ -807,9 +892,13 @@ class MobileDownloadManager {
         } catch {
           // Keep tracked receivedBytes when size lookup is unavailable
         }
+        if (!isCurrentRun()) return;
+        this.activeRunTokens.delete(task.id);
         this.completeTask(task, finalBytes);
       }
     } catch (err: any) {
+      if (!isCurrentRun()) return; // An older cancelled/paused run must never clobber a resumed run
+      this.activeRunTokens.delete(task.id);
       this.resolveAborts.delete(task.id);
       if (!this.tasks.has(task.id)) return; // canceled and removed while running
       if ((task.status as string) !== 'paused') {
@@ -822,6 +911,7 @@ class MobileDownloadManager {
         this.speedTracking.delete(task.id);
         this.lastProgressNotifyTime.delete(task.id);
         this.notifyTasks();
+        this.syncOngoingNotification(true);
         this.persistTasksImmediately();
         notificationService.notifyDownloadFailed(task, task.error || 'Download failed').catch(() => {});
         this.pumpQueues();
@@ -839,10 +929,20 @@ class MobileDownloadManager {
    * audio conversion, all on the phone. Pausing stops the process; resuming continues the
    * .part files in the task's work folder.
    */
-  private async executeYtDlpDownload(task: MobileDownloadTask) {
+  private async executeYtDlpDownload(task: MobileDownloadTask, runToken: string) {
+    const isCurrentRun = () => this.activeRunTokens.get(task.id) === runToken;
     const abort = new AbortController();
     this.resolveAborts.set(task.id, abort);
     const workDirUri = this.ytdlpWorkDir(task.id);
+
+    const globalLimitKBps = mobileSettingsManager.getSettings().globalSpeedLimitKBps || 0;
+    const globalLimitBytes = globalLimitKBps > 0 ? globalLimitKBps * 1024 : 0;
+    const taskLimitBytes = task.speedLimit && task.speedLimit > 0 ? task.speedLimit : 0;
+    const effectiveSpeedLimit =
+      taskLimitBytes > 0 && globalLimitBytes > 0
+        ? Math.min(taskLimitBytes, globalLimitBytes)
+        : taskLimitBytes || globalLimitBytes || undefined;
+
     try {
       const filePath = await onDeviceYtDlp.download({
         url: task.url,
@@ -852,16 +952,18 @@ class MobileDownloadManager {
         title: task.title,
         author: task.author,
         workDir: uriToPath(workDirUri),
-        processId: task.id,
-        speedLimitBytesPerSec: task.speedLimit,
+        processId: runToken,
+        speedLimitBytesPerSec: effectiveSpeedLimit,
         signal: abort.signal,
         onStage: (stage) => {
+          if (!isCurrentRun()) return;
           const current = this.tasks.get(task.id);
           if (!current || current.status !== 'downloading') return;
           current.stage = stage;
           this.notifyTasksThrottled(task.id);
         },
         onProgress: (p) => {
+          if (!isCurrentRun()) return;
           const current = this.tasks.get(task.id);
           if (!current || current.status !== 'downloading') return;
           const total = p.totalBytes && p.totalBytes > 0 ? p.totalBytes : current.totalBytes;
@@ -877,14 +979,15 @@ class MobileDownloadManager {
           this.notifyTasksThrottled(task.id);
         },
       });
-      if (!this.tasks.has(task.id) || (task.status as string) !== 'downloading') return;
+      if (!isCurrentRun() || !this.tasks.has(task.id) || (task.status as string) !== 'downloading') return;
 
       // Move the merged file next to the other downloads, under its real extension
       const extension = filePath.split('.').pop()?.toLowerCase() || task.extension;
       const baseName = task.fileName.replace(/\.[^.]+$/, '');
       task.extension = extension;
       task.fileName = `${baseName}.${extension}`;
-      task.localUri = `${this.getBaseDir()}${task.id}_${task.fileName}`;
+      const targetDir = await this.getDownloadDirForCategory(task.category);
+      task.localUri = `${targetDir}${task.id}_${task.fileName}`;
       await FileSystem.moveAsync({ from: pathToUri(filePath), to: task.localUri });
       FileSystem.deleteAsync(workDirUri, { idempotent: true }).catch(() => {});
 
@@ -895,9 +998,13 @@ class MobileDownloadManager {
       } catch {
         // Keep the tracked byte count
       }
+      if (!isCurrentRun()) return;
+      this.activeRunTokens.delete(task.id);
       this.completeTask(task, finalBytes);
     } finally {
-      this.resolveAborts.delete(task.id);
+      if (this.resolveAborts.get(task.id) === abort) {
+        this.resolveAborts.delete(task.id);
+      }
     }
   }
 
@@ -922,11 +1029,16 @@ class MobileDownloadManager {
 
     // Auto-save to Media Library if configured in settings
     const settings = mobileSettingsManager.getSettings();
-    if (settings.autoSaveToLibrary && (task.category === 'video' || task.category === 'images')) {
+    const canAutoSave =
+      task.category === 'video' ||
+      task.category === 'images' ||
+      (Platform.OS === 'android' && task.category === 'music');
+    if (settings.autoSaveToLibrary && canAutoSave) {
       this.saveToMediaLibrary(task.id).catch(() => {});
     }
 
     this.notifyTasks();
+    this.syncOngoingNotification(true);
     this.persistTasksImmediately();
     notificationService.notifyDownloadCompleted(task).catch(() => {});
     const finishedQueue = this.queues.get(task.queueId);
@@ -952,6 +1064,7 @@ class MobileDownloadManager {
   async pauseDownload(id: string) {
     const task = this.tasks.get(id);
     const resumable = this.resumables.get(id);
+    this.activeRunTokens.delete(id);
     this.resolveAborts.get(id)?.abort();
     this.resolveAborts.delete(id);
     if (!task) return;
@@ -973,6 +1086,7 @@ class MobileDownloadManager {
       this.resumables.delete(id);
     }
     this.notifyTasks();
+    this.syncOngoingNotification(true);
     this.persistTasksImmediately();
     this.pumpQueues();
   }
@@ -990,6 +1104,7 @@ class MobileDownloadManager {
   async cancelDownload(id: string) {
     const task = this.tasks.get(id);
     const resumable = this.resumables.get(id);
+    this.activeRunTokens.delete(id);
     this.resolveAborts.get(id)?.abort();
     this.resolveAborts.delete(id);
     if (resumable) {
@@ -1013,6 +1128,7 @@ class MobileDownloadManager {
       this.speedTracking.delete(id);
       this.lastProgressNotifyTime.delete(id);
       this.notifyTasks();
+      this.syncOngoingNotification(true);
       this.persistTasksImmediately();
       this.pumpQueues();
     }
@@ -1047,9 +1163,22 @@ class MobileDownloadManager {
     this.persistTasksImmediately();
   }
 
-  async clearCompleted() {
+  async clearCompleted(deleteFiles = true) {
     for (const [id, task] of this.tasks.entries()) {
       if (task.status === 'completed') {
+        if (deleteFiles && task.localUri) {
+          try {
+            const info = await FileSystem.getInfoAsync(task.localUri);
+            if (info.exists) {
+              await FileSystem.deleteAsync(task.localUri, { idempotent: true });
+            }
+          } catch {
+            // ignore delete errors
+          }
+        }
+        if (task.engine === 'ytdlp') {
+          FileSystem.deleteAsync(this.ytdlpWorkDir(id), { idempotent: true }).catch(() => {});
+        }
         this.tasks.delete(id);
         this.lastProgressNotifyTime.delete(id);
       }
@@ -1074,6 +1203,31 @@ class MobileDownloadManager {
   // Storage Usage & Cleanup
   // -------------------------------------------------------------------------
 
+  private async scanDirSize(dirUri: string, skipNames: Set<string> = new Set()): Promise<{ bytes: number; count: number }> {
+    let bytes = 0;
+    let count = 0;
+    const entries = await FileSystem.readDirectoryAsync(dirUri);
+    for (const name of entries) {
+      if (skipNames.has(name)) continue;
+      const entryUri = dirUri.endsWith('/') ? `${dirUri}${name}` : `${dirUri}/${name}`;
+      try {
+        const info = await FileSystem.getInfoAsync(entryUri);
+        if (!info.exists) continue;
+        if (info.isDirectory) {
+          const sub = await this.scanDirSize(`${entryUri}/`);
+          bytes += sub.bytes;
+          count += sub.count;
+        } else if (typeof (info as any).size === 'number') {
+          bytes += (info as any).size;
+          count++;
+        }
+      } catch {
+        // ignore unreadable entries
+      }
+    }
+    return { bytes, count };
+  }
+
   async getStorageUsage(): Promise<{ freeBytes: number; usedBytes: number; totalDiskBytes: number; itemCount: number }> {
     let freeBytes = 0;
     let totalDiskBytes = 0;
@@ -1090,10 +1244,25 @@ class MobileDownloadManager {
 
     let usedBytes = 0;
     let itemCount = 0;
-    for (const task of this.tasks.values()) {
-      if (task.receivedBytes > 0) {
-        usedBytes += task.receivedBytes;
-        itemCount++;
+    let scannedFromDisk = false;
+
+    try {
+      if (typeof FileSystem.readDirectoryAsync === 'function') {
+        const scanned = await this.scanDirSize(this.getBaseDir(), new Set(['tasks.json', 'queues.json']));
+        usedBytes = scanned.bytes;
+        itemCount = scanned.count;
+        scannedFromDisk = true;
+      }
+    } catch {
+      // Fall back to in-memory sum
+    }
+
+    if (!scannedFromDisk) {
+      for (const task of this.tasks.values()) {
+        if (task.receivedBytes > 0) {
+          usedBytes += task.receivedBytes;
+          itemCount++;
+        }
       }
     }
 
@@ -1108,13 +1277,17 @@ class MobileDownloadManager {
     for (const [id, task] of this.tasks.entries()) {
       if (task.status === 'completed' || task.status === 'error') {
         toRemove.push(id);
-        freedBytes += task.receivedBytes || 0;
+        let fileSize = task.receivedBytes || 0;
         try {
           const info = await FileSystem.getInfoAsync(task.localUri);
           if (info.exists) {
-            await FileSystem.deleteAsync(task.localUri);
+            if (typeof (info as any).size === 'number' && (info as any).size > 0) {
+              fileSize = (info as any).size;
+            }
+            await FileSystem.deleteAsync(task.localUri, { idempotent: true });
           }
         } catch {}
+        freedBytes += fileSize;
       }
     }
 
@@ -1123,6 +1296,66 @@ class MobileDownloadManager {
       this.speedTracking.delete(id);
       this.lastProgressNotifyTime.delete(id);
       cleanedCount++;
+    }
+
+    // Clean orphaned yt-dlp work directories, cached update APKs, and leftover recognize-* temp folders
+    let hasReadDir: boolean;
+    try {
+      hasReadDir = typeof FileSystem.readDirectoryAsync === 'function';
+    } catch {
+      hasReadDir = false;
+    }
+    if (hasReadDir) {
+      // 1. Orphaned ytdlp-work/* directories
+      const workRoot = `${this.getBaseDir()}ytdlp-work/`;
+      try {
+        const workDirs = await FileSystem.readDirectoryAsync(workRoot);
+        for (const dirName of workDirs) {
+          const existing = this.tasks.get(dirName);
+          if (!existing || existing.status === 'completed' || existing.status === 'error') {
+            const targetUri = `${workRoot}${dirName}/`;
+            try {
+              const sub = await this.scanDirSize(targetUri);
+              freedBytes += sub.bytes;
+            } catch {}
+            await FileSystem.deleteAsync(targetUri, { idempotent: true }).catch(() => {});
+            cleanedCount++;
+          }
+        }
+      } catch {
+        // ytdlp-work/ does not exist or cannot be listed
+      }
+
+      // 2. Cached GRabbit-v*.apk files and leftover recognize-* temp dirs in cacheDirectory
+      const cacheDir = FileSystem.cacheDirectory;
+      if (cacheDir) {
+        try {
+          const cacheEntries = await FileSystem.readDirectoryAsync(cacheDir);
+          for (const entry of cacheEntries) {
+            const isApk = /^GRabbit-v.*\.apk$/i.test(entry);
+            const isRecognizeTmp = entry.startsWith('recognize-');
+            if (!isApk && !isRecognizeTmp) continue;
+            const entryUri = `${cacheDir}${entry}`;
+            try {
+              const info = await FileSystem.getInfoAsync(entryUri);
+              if (info.exists) {
+                if (info.isDirectory) {
+                  const sub = await this.scanDirSize(`${entryUri}/`).catch(() => ({ bytes: 0, count: 0 }));
+                  freedBytes += sub.bytes;
+                } else if (typeof (info as any).size === 'number') {
+                  freedBytes += (info as any).size;
+                }
+                await FileSystem.deleteAsync(entryUri, { idempotent: true });
+                cleanedCount++;
+              }
+            } catch {
+              // ignore
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
     }
 
     if (cleanedCount > 0) {

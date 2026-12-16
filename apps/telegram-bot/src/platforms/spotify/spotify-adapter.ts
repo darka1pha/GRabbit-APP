@@ -15,7 +15,7 @@ import { logger } from '../../observability/logger.js';
 import { YtDlpRunner } from '../../services/downloads/ytdlp-runner.js';
 import { AudioContainer, FFmpegRunner } from '../../services/media/ffmpeg-runner.js';
 import { sanitizeFilename } from '../../security/filename.js';
-import { getYouTubeYtDlpExtraArgs } from '../youtube/youtube-adapter.js';
+import { withYouTubeYtDlpExtraArgs } from '../youtube/youtube-adapter.js';
 import { pickBestMatch, SpotifyTrackInfo } from './track-matcher.js';
 import {
   SpotifyClient,
@@ -280,7 +280,9 @@ export class SpotifyAdapter implements IPlatformAdapter {
     // YouTube Music "Songs" (official masters) and regular YouTube, searched in parallel
     const [music, regular] = await Promise.allSettled([
       this.ytdlp.searchYouTubeMusicSongs(searchQuery, MATCH_CANDIDATES),
-      this.ytdlp.search(searchQuery, MATCH_CANDIDATES, getYouTubeYtDlpExtraArgs()),
+      withYouTubeYtDlpExtraArgs((ytArgs) =>
+        this.ytdlp.search(searchQuery, MATCH_CANDIDATES, ytArgs)
+      ),
     ]);
     if (regular.status === 'rejected') {
       logger.warn({ err: regular.reason, searchQuery }, 'YouTube candidate search failed');
@@ -342,30 +344,30 @@ export class SpotifyAdapter implements IPlatformAdapter {
       container === 'm4a' ? 'bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best' : 'bestaudio/best';
 
     const outputTemplate = `${request.outputPath}/%(title).100s-%(id)s.%(ext)s`;
-    const extraArgs = [
-      ...getYouTubeYtDlpExtraArgs(),
-      '--extract-audio',
-      '--audio-format',
-      container,
-      '--audio-quality',
-      '0',
-      // No YouTube tags/thumbnail: the file is tagged with Spotify's metadata and cover below
-    ];
-
     // Look up album / track number / release date / cover while the audio downloads
     const releasePromise = this.fetchReleaseDetails(item.id).catch((err) => {
       logger.debug({ err, trackId: item.id }, 'Spotify release details lookup failed');
       return null;
     });
 
-    const downloadedPath = await this.ytdlp.downloadMedia({
-      url: matchedUrl ?? `ytsearch1:${searchQuery}`,
-      formatSelector,
-      outputTemplate,
-      extraArgs,
-      onProgress: request.onProgress,
-      signal: request.signal,
-    });
+    const downloadedPath = await withYouTubeYtDlpExtraArgs((ytArgs) =>
+      this.ytdlp.downloadMedia({
+        url: matchedUrl ?? `ytsearch1:${searchQuery}`,
+        formatSelector,
+        outputTemplate,
+        extraArgs: [
+          ...ytArgs,
+          '--extract-audio',
+          '--audio-format',
+          container,
+          '--audio-quality',
+          '0',
+          // No YouTube tags/thumbnail: the file is tagged with Spotify's metadata and cover below
+        ],
+        onProgress: request.onProgress,
+        signal: request.signal,
+      })
+    );
 
     const release = await releasePromise;
     const filePath = await this.applySpotifyTags(downloadedPath, request, container, {

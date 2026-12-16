@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import * as Linking from 'expo-linking';
 import { mobileBridge } from '../services/bridge';
 import { mobileSettingsManager } from '../services/settings-manager';
+import { addSharedTextListener, getInitialSharedText } from '../modules/grabbit-ytdlp';
 
 export interface IncomingTransferPayload {
   url: string;
@@ -22,7 +23,13 @@ export type ParsedDeepLink =
   | { kind: 'none' };
 
 /**
- * Pure parser for incoming `grabbit://` deep links and OS share payloads.
+ * Pure parser for incoming `grabbit://` deep links and Android `ACTION_SEND` (`text/plain`) payloads.
+ *
+ * Supported formats:
+ * - `grabbit://pair?host=...&port=...&token=...` -> Desktop RPC Bridge pairing request
+ * - `grabbit://transfer?url=...&name=...&size=...` -> Direct Wi-Fi file pull from Desktop
+ * - `grabbit://grab?url=...` or `grabbit://?text=...` -> Shared media URL
+ * - Raw shared text / URLs forwarded via Android `ACTION_SEND` (`text/plain`)
  */
 export function parseIncomingDeepLink(uri: string | null): ParsedDeepLink {
   if (!uri || !uri.trim()) return { kind: 'none' };
@@ -55,6 +62,15 @@ export function parseIncomingDeepLink(uri: string | null): ParsedDeepLink {
           return { kind: 'transfer', transfer: { url: transferUrl, fileName: name, sizeBytes } };
         }
         return { kind: 'none' };
+      }
+
+      // Handle grabbit://grab?url=... or grabbit://?text=...
+      const directParam = u.searchParams.get('url')?.trim() || u.searchParams.get('text')?.trim();
+      if (directParam) {
+        const { valid, url } = mobileBridge.extractAndParseUrl(directParam);
+        if (valid) {
+          return { kind: 'url', url };
+        }
       }
     } catch {
       // fall through to generic URL extraction
@@ -140,13 +156,18 @@ export function useShareIntent(
 
   useEffect(() => {
     Linking.getInitialURL().then(processIncomingUri);
+    void getInitialSharedText().then(processIncomingUri);
 
     const subscription = Linking.addEventListener('url', (event) => {
       processIncomingUri(event.url);
     });
+    const sharedTextSub = addSharedTextListener((text) => {
+      processIncomingUri(text);
+    });
 
     return () => {
       subscription.remove();
+      sharedTextSub.remove();
     };
   }, [processIncomingUri]);
 

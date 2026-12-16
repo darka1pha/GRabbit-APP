@@ -62,10 +62,10 @@ export default tseslint.config(
     rules: { '@typescript-eslint/no-require-imports': 'off' },
   },
 
-  // Code that runs in a browser: the desktop renderer, the extension and the mobile app
+  // Code that runs in a browser: the desktop renderer and the mobile app
   {
-    files: ['apps/desktop/src/renderer/**/*.{ts,tsx}', 'apps/desktop/src/preload/**/*.ts', 'packages/extension/**/*.{ts,js,mjs}'],
-    languageOptions: { globals: { ...globals.browser, ...globals.webextensions } },
+    files: ['apps/desktop/src/renderer/**/*.{ts,tsx}', 'apps/desktop/src/preload/**/*.ts'],
+    languageOptions: { globals: { ...globals.browser } },
   },
   {
     files: ['apps/mobile/**/*.{ts,tsx}'],

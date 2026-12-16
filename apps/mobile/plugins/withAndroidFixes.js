@@ -1,4 +1,32 @@
-const { withAndroidManifest, withAppBuildGradle, withGradleProperties } = require('expo/config-plugins');
+const fs = require('fs');
+const path = require('path');
+const {
+  withAndroidManifest,
+  withAppBuildGradle,
+  withDangerousMod,
+  withGradleProperties,
+} = require('expo/config-plugins');
+
+const NETWORK_SECURITY_CONFIG_XML = `<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+  <!-- Enforce HTTPS globally so Android security scanners do not flag broad cleartext traffic -->
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
+  <!-- Allow local loopback only for on-device debugging / local services -->
+  <domain-config cleartextTrafficPermitted="true">
+    <domain includeSubdomains="false">localhost</domain>
+    <domain includeSubdomains="false">127.0.0.1</domain>
+  </domain-config>
+</network-security-config>
+`;
+
+const STRIPPED_PERMISSIONS = new Set([
+  'android.permission.SYSTEM_ALERT_WINDOW',
+  'android.permission.REQUEST_INSTALL_PACKAGES',
+]);
 
 const SIGNING_MARKER = 'GRABBIT_UPLOAD_STORE_FILE';
 
@@ -41,12 +69,13 @@ function addReleaseSigning(gradle) {
 
 
 /**
- * Expo Config Plugin to ensure maximum compatibility on Android / Xiaomi MIUI devices:
+ * Expo Config Plugin to ensure maximum compatibility & clean Android security posture:
  * 1. Sets expo.useLegacyPackaging=true so native .so libraries are compressed and extracted
  *    via android:extractNativeLibs="true" (prevents UnsatisfiedLinkError & MIUI installer failures).
- * 2. Enables android:usesCleartextTraffic="true" so LAN Desktop RPC Bridge (http://192.168.x.x:31542)
- *    and HTTP media downloads work on Android 9+ (API 28+).
- * 3. Strips SYSTEM_ALERT_WINDOW permission so Xiaomi MIUI Security Scan doesn't flag the sideloaded APK.
+ * 2. Enforces HTTPS globally via network_security_config.xml (only allowing cleartext on localhost/127.0.0.1)
+ *    instead of android:usesCleartextTraffic="true" which triggers Android security warnings.
+ * 3. Strips SYSTEM_ALERT_WINDOW and REQUEST_INSTALL_PACKAGES (dropper heuristic triggers on Play Protect / MIUI / Samsung)
+ *    and scopes WRITE_EXTERNAL_STORAGE to maxSdkVersion="29".
  * 4. Signs release builds with the GRabbit upload key from the environment (see addReleaseSigning).
  */
 module.exports = function withAndroidFixes(config) {
@@ -67,33 +96,41 @@ module.exports = function withAndroidFixes(config) {
     return mod;
   });
 
+  config = withDangerousMod(config, [
+    'android',
+    async (mod) => {
+      const xmlDir = path.join(mod.modRequest.platformProjectRoot, 'app', 'src', 'main', 'res', 'xml');
+      fs.mkdirSync(xmlDir, { recursive: true });
+      fs.writeFileSync(path.join(xmlDir, 'network_security_config.xml'), NETWORK_SECURITY_CONFIG_XML, 'utf8');
+      return mod;
+    },
+  ]);
+
   config = withAndroidManifest(config, (mod) => {
     const manifest = mod.modResults.manifest;
 
-    // Strip SYSTEM_ALERT_WINDOW which triggers MIUI Security warnings on sideloaded APKs
+    // Strip high-risk permissions that trigger Play Protect / MIUI / Samsung Security warnings on sideloaded APKs
     if (Array.isArray(manifest['uses-permission'])) {
-      manifest['uses-permission'] = manifest['uses-permission'].filter(
-        (perm) => perm.$?.['android:name'] !== 'android.permission.SYSTEM_ALERT_WINDOW'
-      );
+      manifest['uses-permission'] = manifest['uses-permission']
+        .filter((perm) => !STRIPPED_PERMISSIONS.has(perm.$?.['android:name']))
+        .map((perm) => {
+          if (perm.$?.['android:name'] === 'android.permission.WRITE_EXTERNAL_STORAGE') {
+            return {
+              ...perm,
+              $: { ...perm.$, 'android:maxSdkVersion': '29' },
+            };
+          }
+          return perm;
+        });
     } else {
       manifest['uses-permission'] = [];
     }
 
-    // Ensure REQUEST_INSTALL_PACKAGES is declared so in-app APK updater can launch the package installer
-    if (
-      !manifest['uses-permission'].some(
-        (perm) => perm.$?.['android:name'] === 'android.permission.REQUEST_INSTALL_PACKAGES'
-      )
-    ) {
-      manifest['uses-permission'].push({
-        $: { 'android:name': 'android.permission.REQUEST_INSTALL_PACKAGES' },
-      });
-    }
-
-    // Enable cleartext HTTP traffic for LAN Desktop Bridge & HTTP media downloads
+    // Enforce HTTPS via network_security_config.xml and keep extractNativeLibs for bundled yt-dlp/FFmpeg
     const mainApp = manifest.application?.[0];
     if (mainApp && mainApp.$) {
-      mainApp.$['android:usesCleartextTraffic'] = 'true';
+      mainApp.$['android:usesCleartextTraffic'] = 'false';
+      mainApp.$['android:networkSecurityConfig'] = '@xml/network_security_config';
       mainApp.$['android:extractNativeLibs'] = 'true';
     }
 

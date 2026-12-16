@@ -1,5 +1,6 @@
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseTimeRange } from '@grabbit/utils';
 import type { MediaItem, MediaOption, PlatformMetadata } from '../../../shared/types';
 import { getMediaConfig } from '../config';
 import { UnauthorizedContentError } from '../errors';
@@ -8,7 +9,7 @@ import { YtDlpRunner } from '../ytdlp-runner';
 import { AudioContainer, FFmpegRunner } from '../ffmpeg-runner';
 import { sanitizeFilename } from '../filename';
 import type { DownloadRequest, DownloadResult, IPlatformAdapter } from './types';
-import { getYouTubeYtDlpExtraArgs } from './youtube';
+import { cleanupCookieArgs, getYouTubeYtDlpExtraArgs } from './youtube';
 import { pickBestMatch, SpotifyTrackInfo } from './track-matcher';
 import {
   SpotifyClient,
@@ -348,6 +349,18 @@ export class SpotifyAdapter implements IPlatformAdapter {
       audioQuality,
       // No YouTube tags/thumbnail: the file is tagged with Spotify's metadata and cover below
     ];
+    if (request.speedLimitBytesPerSec && request.speedLimitBytesPerSec > 0) {
+      extraArgs.push('--limit-rate', String(Math.round(request.speedLimitBytesPerSec)));
+    }
+    if (request.timeRange) {
+      const parsedRange = parseTimeRange(request.timeRange);
+      if (parsedRange) {
+        extraArgs.push('--download-sections', `*${parsedRange.formatted}`);
+      }
+    }
+    if (request.embedChapters) {
+      extraArgs.push('--embed-chapters');
+    }
 
     // Look up album / track number / release date / cover while the audio downloads
     const releasePromise = this.fetchReleaseDetails(item.id).catch((err) => {
@@ -355,15 +368,20 @@ export class SpotifyAdapter implements IPlatformAdapter {
       return null;
     });
 
-    const downloadedPath = await this.ytdlp.downloadMedia({
-      url: matchedUrl ?? `ytsearch1:${searchQuery}`,
-      formatSelector,
-      outputTemplate,
-      extraArgs,
-      onProgress: request.onProgress,
-      onStage: request.onStage,
-      signal: request.signal,
-    });
+    let downloadedPath: string;
+    try {
+      downloadedPath = await this.ytdlp.downloadMedia({
+        url: matchedUrl ?? `ytsearch1:${searchQuery}`,
+        formatSelector,
+        outputTemplate,
+        extraArgs,
+        onProgress: request.onProgress,
+        onStage: request.onStage,
+        signal: request.signal,
+      });
+    } finally {
+      cleanupCookieArgs(extraArgs);
+    }
 
     request.onStage?.('Tagging');
     const release = await releasePromise;

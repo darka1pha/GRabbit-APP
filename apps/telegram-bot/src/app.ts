@@ -17,7 +17,8 @@ import type { Server } from 'node:http';
 import { query } from './database/client.js';
 import { getRedisConnection } from './queue/redis.js';
 import { getMediaQueue } from './queue/queues.js';
-import { startHealthServer } from './observability/health-server.js';
+import { createCachedToolProbe, startHealthServer } from './observability/health-server.js';
+import { resolveLocalBinary } from './services/media/binary-resolver.js';
 
 export class App {
   private bot: Bot<BotContext>;
@@ -60,6 +61,11 @@ export class App {
 
     // 3. Health and metrics endpoint for Docker and monitoring
     if (config.HEALTH_PORT > 0) {
+      const toolAvailability = createCachedToolProbe({
+        ytDlp: resolveLocalBinary(config.YTDLP_PATH, 'yt-dlp'),
+        ffmpeg: resolveLocalBinary(config.FFMPEG_PATH, 'ffmpeg'),
+        ffprobe: resolveLocalBinary(config.FFPROBE_PATH, 'ffprobe'),
+      });
       this.healthServer = await startHealthServer(
         {
           checks: {
@@ -67,6 +73,7 @@ export class App {
             database: () => query('SELECT 1'),
           },
           jobCounts: () => getMediaQueue().getJobCounts(),
+          toolAvailability,
           isShuttingDown: () => this.isShuttingDown,
         },
         config.HEALTH_PORT,

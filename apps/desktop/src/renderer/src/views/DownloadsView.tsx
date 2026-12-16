@@ -8,6 +8,7 @@ import { formatBytes, computeDownloadSummary } from '../format';
 import { ContextMenu, MenuEntry } from '../components/ui';
 import { QueueConfigModal } from '../components/QueueConfigModal';
 import { QRCodeModal } from '../components/QRCodeModal';
+import { MediaPreviewModal, isPreviewableMedia } from '../components/MediaPreviewModal';
 import { downloadStore } from '../downloads-store';
 import { formatScheduleCountdown, getScheduleWindowState } from '../utils/schedule';
 import { type StatusFilter, type GroupByOption, type DensityOption, ROW_HEIGHT_COMFORTABLE, ROW_HEIGHT_COMPACT, ACTIVE, matchesStatus, buildGroups, type DownloadGroup, fraction, canPause, isFolderDownload, canResume, restoreRemovedItems } from './downloads/model';
@@ -24,6 +25,7 @@ type DialogState =
   | { kind: 'limit'; item: DownloadItem }
   | { kind: 'verify'; item: DownloadItem }
   | { kind: 'segments'; item: DownloadItem }
+  | { kind: 'preview'; item: DownloadItem }
   | { kind: 'mobileTransfer'; item: DownloadItem; info: LanTransferInfo }
   | null;
 
@@ -514,6 +516,9 @@ export function DownloadsView({
     const targets = selected.has(item.id) ? selectedItems : [item];
     const done = item.status === 'completed';
     return [
+      ...(isPreviewableMedia(item)
+        ? [{ label: language === 'fa' ? 'پخش داخلی' : 'Preview', icon: <Play size={15} />, onClick: () => setDialog({ kind: 'preview', item }) }]
+        : []),
       { label: t('dl.open'), icon: <ExternalLink size={15} />, disabled: !done, onClick: () => void run(() => api.downloads.openFile(item.id)) },
       { label: t('dl.showInFolder'), icon: <FolderOpen size={15} />, onClick: () => void run(() => api.downloads.showInFolder(item.id)) },
       { label: t('dl.sendToMobile'), icon: <Smartphone size={15} />, disabled: !done, onClick: () => sendToMobile(item) },
@@ -590,6 +595,7 @@ export function DownloadsView({
     },
     toggle: (item) => void run(() => (canResume(item) ? api.downloads.resume([item.id]) : api.downloads.pause([item.id]))),
     openFile: (item) => void run(() => api.downloads.openFile(item.id)),
+    preview: (item) => setDialog({ kind: 'preview', item }),
     openFolder: (item) => void run(() => api.downloads.showInFolder(item.id)),
     remove: (item) => removeWithUndo([item]),
     sendToMobile,
@@ -671,6 +677,7 @@ export function DownloadsView({
       contextMenu: (e, item) => latestActions.current.contextMenu(e, item),
       toggle: (item) => latestActions.current.toggle(item),
       openFile: (item) => latestActions.current.openFile(item),
+      preview: (item) => latestActions.current.preview?.(item),
       openFolder: (item) => latestActions.current.openFolder(item),
       remove: (item) => latestActions.current.remove(item),
       sendToMobile: (item) => latestActions.current.sendToMobile?.(item),
@@ -1390,6 +1397,13 @@ export function DownloadsView({
       {dialog?.kind === 'limit' && <SpeedLimitDialog item={dialog.item} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'verify' && <VerifyDialog item={dialog.item} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'segments' && <SegmentInspectorModal item={dialog.item} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'preview' && (
+        <MediaPreviewModal
+          item={dialog.item}
+          onOpenExternal={() => void run(() => api.downloads.openFile(dialog.item.id))}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {queueModal && (
         <QueueConfigModal
           queue={queueModal.queue}

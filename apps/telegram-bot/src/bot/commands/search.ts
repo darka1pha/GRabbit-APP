@@ -9,7 +9,7 @@ import { PLATFORMS } from '../../config/constants.js';
 import { MediaItem } from '../../core/types/platform.js';
 import {
   getStandardYouTubeMediaOptions,
-  getYouTubeYtDlpExtraArgs,
+  withYouTubeYtDlpExtraArgs,
 } from '../../platforms/youtube/youtube-adapter.js';
 
 export const SEARCH_PAGE_SIZE = 5;
@@ -83,7 +83,9 @@ export async function executeSearchQuery(
   const ytdlp = ytdlpRunner || new YtDlpRunner();
 
   try {
-    const results = await ytdlp.search(query, SEARCH_MAX_RESULTS, getYouTubeYtDlpExtraArgs());
+    const results = await withYouTubeYtDlpExtraArgs((ytArgs) =>
+      ytdlp.search(query, SEARCH_MAX_RESULTS, ytArgs)
+    );
 
     if (results.length === 0) {
       await ctx.api.editMessageText(

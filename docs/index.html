@@ -76,6 +76,7 @@
         </a>
 
         <!-- Android APK -->
+        <!-- Android App -->
         <a
           href="https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-v1.4.0.apk"
           class="dl-item js-dl-android"
@@ -89,29 +90,30 @@
             </div>
             <div>
               <div class="dl-title">Android App</div>
-              <div class="dl-sub">Android 8.0+ &amp; Xiaomi MIUI • Universal APK</div>
+              <div class="dl-sub">Android 8.0+ • Standalone APK (yt-dlp + FFmpeg built in)</div>
             </div>
           </div>
           <span class="dl-arrow" id="size-android-apk">.apk ↓</span>
         </a>
 
-        <!-- Chrome Extension -->
+        <!-- macOS / Linux -->
         <a
-          href="https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-Chrome-Extension-v1.4.0.zip"
-          class="dl-item js-dl-extension"
+          href="https://github.com/darka1pha/GRabbit-APP/releases/latest"
+          class="dl-item js-dl-macos"
         >
           <div class="dl-left">
             <div class="dl-icon">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 14a4 4 0 1 1 4-4 4 4 0 0 1-4 4z" />
+                <rect x="2" y="3" width="20" height="14" rx="2" />
+                <path d="M8 21h8M12 17v4" />
               </svg>
             </div>
             <div>
-              <div class="dl-title">Browser Extension</div>
-              <div class="dl-sub">Chrome, Edge &amp; Brave • Manifest V3</div>
+              <div class="dl-title">macOS &amp; Linux</div>
+              <div class="dl-sub">Apple Silicon / Intel (.dmg) &amp; Linux (.AppImage / .deb)</div>
             </div>
           </div>
-          <span class="dl-arrow" id="size-chrome-ext">.zip ↓</span>
+          <span class="dl-arrow" id="size-macos">Releases ↓</span>
         </a>
       </div>
 
@@ -157,8 +159,8 @@
               <circle cx="18" cy="16" r="3" />
             </svg>
           </div>
-          <h3>Song ID &amp; Browser Sync</h3>
-          <p>Identify background songs from any clip using Shazam fingerprinting, and capture browser downloads automatically.</p>
+          <h3>On-Device Song ID &amp; Preview</h3>
+          <p>Identify songs from any link, local file, or microphone using local Shazam fingerprinting, and preview media inside the app.</p>
         </div>
       </div>
     </section>
@@ -171,8 +173,7 @@
       </div>
 
       <div class="tabs-bar">
-        <button class="tab-btn active" data-tab="desktop">Windows Desktop</button>
-        <button class="tab-btn" data-tab="extension">Chrome Extension</button>
+        <button class="tab-btn active" data-tab="desktop">Desktop App</button>
         <button class="tab-btn" data-tab="android">Android App</button>
       </div>
 
@@ -197,34 +198,6 @@
           <div class="step-body">
             <h4>Quick Grab Shortcut</h4>
             <p>Press <code>Ctrl + Alt + G</code> anywhere in Windows to open the floating Quick Grab bar without switching windows.</p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Chrome Extension Guide -->
-      <div id="panel-extension" class="guide-panel">
-        <div class="step-row">
-          <div class="step-num">1</div>
-          <div class="step-body">
-            <h4>Unzip the Extension Package</h4>
-            <p>Download <code>GRabbit-Chrome-Extension-v1.4.0.zip</code> above and extract it to a folder on your PC.</p>
-          </div>
-        </div>
-        <div class="step-row">
-          <div class="step-num">2</div>
-          <div class="step-body">
-            <h4>Load Unpacked in Your Browser</h4>
-            <p>
-              Open <code>chrome://extensions</code>
-              <button class="copy-inline" data-copy="chrome://extensions">Copy</button>, turn on <strong>Developer mode</strong> (top-right), click <strong>Load unpacked</strong>, and select the extracted folder.
-            </p>
-          </div>
-        </div>
-        <div class="step-row">
-          <div class="step-num">3</div>
-          <div class="step-body">
-            <h4>Grab Videos &amp; Intercept Downloads</h4>
-            <p>Keep GRabbit Desktop open—the extension connects automatically on port <code>31542</code>. Click the floating <strong>Download with GRabbit</strong> button on videos or right-click any link.</p>
           </div>
         </div>
       </div>

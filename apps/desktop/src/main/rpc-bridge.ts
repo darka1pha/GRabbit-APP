@@ -1,17 +1,14 @@
 import { createServer, IncomingMessage, ServerResponse, Server } from 'node:http';
-import { execFile } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { createReadStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { basename, isAbsolute, relative, resolve } from 'node:path';
 import { URL } from 'node:url';
 import {
   describeIssue,
   RpcAddBatchRequestSchema,
   RpcAddDownloadRequestSchema,
-  RpcExtensionUpdateRequestSchema,
   RpcIdsRequestSchema,
   RpcQueueControlSchema,
   RpcRemoveRequestSchema,
@@ -42,10 +39,6 @@ const AUDIO_PLATFORMS = new Set<string>(['spotify', 'soundcloud']);
 
 /** Most downloads one /downloads/batch call may add. */
 export const MAX_BATCH_ITEMS = 200;
-/** Largest extension package /extension/update will fetch. */
-const MAX_EXTENSION_ZIP_BYTES = 50 * 1024 * 1024;
-/** The only place an extension update may come from: this project's GitHub release assets. */
-const EXTENSION_RELEASE_URL = /^https:\/\/github\.com\/darka1pha\/GRabbit-APP\/releases\/(?:download\/[^/?#]+|latest\/download)\/[^/?#]+\.zip$/i;
 
 /** A request the bridge refuses because of what it asks for (answered with HTTP 400). */
 class RpcRequestError extends Error {}
@@ -96,25 +89,6 @@ class WindowCounter {
 export type HostLookup = (hostname: string) => Promise<string[]>;
 
 const systemLookup: HostLookup = async (hostname) => (await lookup(hostname, { all: true })).map((a) => a.address);
-
-/** Reads a response body, giving up (null) as soon as it grows past maxBytes. */
-async function readBodyLimited(res: Response, maxBytes: number): Promise<Buffer | null> {
-  if (!res.body) return Buffer.alloc(0);
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks);
-}
 
 /** decodeURIComponent that answers null instead of throwing on malformed escapes. */
 function safeDecode(value: string): string | null {
@@ -721,71 +695,6 @@ export class DesktopRpcBridge {
           sizeBytes: chosen?.filesize || chosen?.filesize_approx,
           headers: (chosen as any)?.http_headers || (meta as any)?.http_headers,
         });
-        return;
-      }
-
-      if (req.method === 'POST' && pathname === '/extension/update') {
-        const body = this.parse(RpcExtensionUpdateRequestSchema, await this.readBodyJson(req));
-        if (!EXTENSION_RELEASE_URL.test(body.downloadUrl)) {
-          this.sendJson(res, 400, {
-            success: false,
-            error: 'Field "downloadUrl" must be a .zip asset of a GRabbit GitHub release',
-          });
-          return;
-        }
-        if (process.platform !== 'win32') {
-          this.sendJson(res, 501, { success: false, error: 'Extension updates can only be installed on Windows' });
-          return;
-        }
-        const downloadDir = this.deps.settings.get().downloadDir;
-        if (!downloadDir) {
-          this.sendJson(res, 400, { success: false, error: 'No download folder is configured' });
-          return;
-        }
-        const version = String(body.version || 'latest').replace(/[^a-zA-Z0-9._-]/g, '');
-        const zipRes = await fetch(body.downloadUrl);
-        if (!zipRes.ok) {
-          this.sendJson(res, 502, { success: false, error: `Failed to download extension zip (HTTP ${zipRes.status})` });
-          return;
-        }
-        // Checked while reading, so an oversized download is never held in memory
-        const declaredSize = Number(zipRes.headers.get('content-length'));
-        const buf = declaredSize > MAX_EXTENSION_ZIP_BYTES ? null : await readBodyLimited(zipRes, MAX_EXTENSION_ZIP_BYTES);
-        if (!buf) {
-          await zipRes.body?.cancel().catch(() => undefined);
-          this.sendJson(res, 502, { success: false, error: 'Extension zip is unexpectedly large' });
-          return;
-        }
-        const zipPath = join(tmpdir(), `GRabbit-Chrome-Extension-v${version}.zip`);
-        const dest = join(downloadDir, 'GRabbit-Chrome-Extension');
-        let extractError: string | null = null;
-        try {
-          writeFileSync(zipPath, buf);
-          mkdirSync(dest, { recursive: true });
-          const quote = (p: string) => `'${p.replace(/'/g, "''")}'`;
-          extractError = await new Promise<string | null>((resolveExec) => {
-            execFile(
-              'powershell.exe',
-              [
-                '-NoProfile',
-                '-NonInteractive',
-                '-Command',
-                `Expand-Archive -Path ${quote(zipPath)} -DestinationPath ${quote(dest)} -Force -ErrorAction Stop`,
-              ],
-              { windowsHide: true },
-              (err, _stdout, stderr) => resolveExec(err ? String(stderr || err.message).trim() || 'Extraction failed' : null)
-            );
-          });
-        } finally {
-          rmSync(zipPath, { force: true });
-        }
-        if (extractError) {
-          logger.error({ err: extractError, dest }, 'Extension update could not be extracted');
-          this.sendJson(res, 500, { success: false, error: `Could not extract the extension: ${extractError}` });
-          return;
-        }
-
-        this.sendJson(res, 200, { success: true, installedVersion: version, extractedDirs: [dest] });
         return;
       }
 

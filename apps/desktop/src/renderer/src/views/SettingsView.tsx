@@ -1,6 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useId, useMemo, useState } from 'react';
-import { AppWindow, ArrowUpCircle, CircleCheck, CircleX, Clock, Copy, Download, FileText, FolderOpen, Globe, Info, LoaderCircle, Magnet, Monitor, Moon, Music, QrCode, Radio, RotateCw, Search, Settings, Sun, Volume2, Wrench, X, Zap } from 'lucide-react';
-import type { AfterQueueAction, AppSettings, BrowserName, DeepPartial, Language, Theme, ToolInfo, UpdateStatusInfo } from '../../../shared/types';
+import { AppWindow, ArrowUpCircle, CircleCheck, CircleX, Clock, Copy, Download, FileText, FolderOpen, Globe, Info, KeyRound, LoaderCircle, Magnet, Monitor, Moon, Music, QrCode, Radio, RotateCw, Search, Settings, Sun, Trash2, Volume2, Wrench, X, Zap } from 'lucide-react';
+import type { AfterQueueAction, AppSettings, BrowserName, CookieCaptureSite, DeepPartial, Language, Theme, ToolInfo, ToolInstallTarget, UpdateStatusInfo } from '../../../shared/types';
 import { errorText, useI18n, type MessageKey } from '../i18n';
 import { api, useApp } from '../state';
 import { DayPicker, Switch } from '../components/ui';
@@ -162,11 +162,20 @@ function formatSampleCustomCommand(template: string, downloadDir: string): strin
   return template.replace(/\{(filePath|fileName|directory|category|fileSize)\}/g, (full, key: string) => vars[key] ?? full);
 }
 
-export function SettingsView({ initialSection }: { initialSection?: string } = {}) {
+export function SettingsView({
+  initialSection,
+  onSectionConsumed,
+}: {
+  initialSection?: string;
+  onSectionConsumed?: () => void;
+} = {}) {
   const { t, language } = useI18n();
   const { settings, updateSettings, toast } = useApp();
   const [tools, setTools] = useState<ToolInfo | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [installingTool, setInstallingTool] = useState<ToolInstallTarget | null>(null);
+  const [capturingSite, setCapturingSite] = useState<CookieCaptureSite | null>(null);
+  const [clearingCookies, setClearingCookies] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusInfo | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [newRuleDomain, setNewRuleDomain] = useState('');
@@ -191,15 +200,18 @@ export function SettingsView({ initialSection }: { initialSection?: string } = {
 
   useEffect(() => {
     if (initialSection) {
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         const targetId = initialSection.startsWith('sec-') ? initialSection : `sec-${initialSection}`;
         document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        onSectionConsumed?.();
       }, 100);
+      return () => clearTimeout(timer);
     }
-  }, [initialSection]);
+  }, [initialSection, onSectionConsumed]);
 
   useEffect(() => {
     void api.tools.info().then(setTools);
+    void api.updater.getStatus().then(setUpdateStatus).catch(() => undefined);
     const offUpdater = api.updater.onStatus((status) => {
       setUpdateStatus(status);
       if (status.state !== 'checking') setCheckingUpdates(false);
@@ -208,6 +220,17 @@ export function SettingsView({ initialSection }: { initialSection?: string } = {
       offUpdater();
     };
   }, []);
+
+  const extEnabled = settings?.extension.enabled;
+  const extPort = settings?.extension.port;
+  const extAllowLan = settings?.extension.allowLan;
+  useEffect(() => {
+    if (extEnabled === undefined) return;
+    const timer = setTimeout(() => {
+      void api.tools.info().then(setTools).catch(() => undefined);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [extEnabled, extPort, extAllowLan]);
 
   const anyScheduleEnabled = Boolean(settings?.scheduler.enabled || settings?.speedSchedule?.enabled);
   useEffect(() => {
@@ -223,6 +246,47 @@ export function SettingsView({ initialSection }: { initialSection?: string } = {
   const save = (patch: DeepPartial<AppSettings>) =>
     updateSettings(patch).catch((err) => toast(errorText(t, err), 'error'));
   const num = (v: string) => Number(v) || 0;
+  const hasBuiltInCookies = Boolean(s.media.cookiesFile && /cookies-builtin\.txt$/i.test(s.media.cookiesFile));
+
+  const installBinary = async (target: ToolInstallTarget) => {
+    setInstallingTool(target);
+    try {
+      const out = await api.tools.install(target);
+      toast(out || 'OK', 'success');
+      setTools(await api.tools.info());
+    } catch (err) {
+      toast(errorText(t, err), 'error');
+    } finally {
+      setInstallingTool(null);
+    }
+  };
+
+  const captureSiteCookies = async (site: CookieCaptureSite) => {
+    setCapturingSite(site);
+    try {
+      const res = await api.media.captureCookies(site);
+      if (res.count > 0) {
+        await updateSettings({ media: { cookiesFile: res.cookiesFile } });
+        toast(
+          language === 'fa'
+            ? `${res.count} کوکی ذخیره و فعال شد.`
+            : `Saved ${res.count} cookies and enabled built-in sign-in.`,
+          'success'
+        );
+      } else {
+        toast(
+          language === 'fa'
+            ? 'کوکی‌ای ذخیره نشد. لطفاً پیش از بستن پنجره وارد حساب خود شوید.'
+            : 'No cookies were captured. Sign in before closing the window.',
+          'info'
+        );
+      }
+    } catch (err) {
+      toast(errorText(t, err), 'error');
+    } finally {
+      setCapturingSite(null);
+    }
+  };
 
   return (
     <div className="page">
@@ -516,7 +580,7 @@ export function SettingsView({ initialSection }: { initialSection?: string } = {
           </Setting>
         </Section>
 
-        <Section title={t('set.network')} icon={<Globe size={15} />}>
+        <Section id="sec-network" title={t('set.network')} icon={<Globe size={15} />}>
           <Setting label={t('set.proxy')} hint={t('set.proxyHint')}>
             <LazyInput className="mono" value={s.proxy} placeholder="http://127.0.0.1:8080" onSave={(v) => void save({ proxy: v })} />
           </Setting>
@@ -629,6 +693,67 @@ export function SettingsView({ initialSection }: { initialSection?: string } = {
               ))}
             </select>
           </Setting>
+          <Setting
+            label={language === 'fa' ? 'ورود داخلی (بدون نیاز به مرورگر)' : 'Built-in Sign-In (No Browser Needed)'}
+            hint={
+              language === 'fa'
+                ? 'جایگزین استخراج کوکی از مرورگر در ویندوز (کرومیوم ۱۲۷+). وارد شوید و پنجره را ببندید تا کوکی‌ها به صورت امن ذخیره شوند.'
+                : 'Replaces browser cookie extraction on Windows Chromium 127+. Sign in and close the window to save cookies securely.'
+            }
+            stack
+          >
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center', width: '100%' }}>
+              {(
+                [
+                  { id: 'youtube', label: 'YouTube' },
+                  { id: 'instagram', label: 'Instagram' },
+                  { id: 'twitter', label: 'X' },
+                  { id: 'spotify', label: 'Spotify' },
+                ] as const
+              ).map((site) => (
+                <button
+                  key={site.id}
+                  type="button"
+                  className="btn sm"
+                  disabled={capturingSite !== null || clearingCookies}
+                  onClick={() => void captureSiteCookies(site.id)}
+                >
+                  {capturingSite === site.id ? (
+                    <LoaderCircle size={13} className="spin" />
+                  ) : (
+                    <KeyRound size={13} />
+                  )}
+                  {site.label}
+                </button>
+              ))}
+              {hasBuiltInCookies && (
+                <>
+                  <span className="badge success">
+                    <CircleCheck size={12} /> {language === 'fa' ? 'فعال' : 'Active'}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    disabled={capturingSite !== null || clearingCookies}
+                    onClick={async () => {
+                      setClearingCookies(true);
+                      try {
+                        await api.media.clearBuiltInCookies();
+                        await updateSettings({ media: { cookiesFile: '' } });
+                        toast(language === 'fa' ? 'کوکی‌های داخلی پاک شدند.' : 'Built-in cookies cleared.', 'info');
+                      } catch (err) {
+                        toast(errorText(t, err), 'error');
+                      } finally {
+                        setClearingCookies(false);
+                      }
+                    }}
+                  >
+                    <Trash2 size={13} /> {t('set.clear')}
+                  </button>
+                </>
+              )}
+            </div>
+          </Setting>
           <Setting label={t('set.cookiesBrowser')} hint={t('set.cookiesBrowserHint')}>
             <select
               className="select"
@@ -676,8 +801,18 @@ export function SettingsView({ initialSection }: { initialSection?: string } = {
           </Setting>
         </Section>
 
-        <Section id="sec-extension" title={t('set.extension')} icon={<Radio size={15} />}>
-          <Setting label={t('set.extensionEnable')}>
+        <Section
+          id="sec-extension"
+          title={language === 'fa' ? 'پل ارتباطی محلی و موبایل' : 'Local & Mobile Companion Bridge'}
+          icon={<Radio size={15} />}
+        >
+          <Setting
+            label={
+              language === 'fa'
+                ? 'فعال‌سازی بریج محلی RPC برای اپلیکیشن موبایل و ابزارهای محلی'
+                : 'Enable local RPC bridge for Mobile Companion & local clients'
+            }
+          >
             <Switch
               checked={s.extension.enabled}
               onChange={(enabled) => void save({ extension: { enabled } })}
@@ -686,9 +821,17 @@ export function SettingsView({ initialSection }: { initialSection?: string } = {
           {s.extension.enabled && (
             <>
               <Setting label={t('set.extensionStatus')}>
-                <span className="badge success">
-                  <CircleCheck size={12} /> {t('set.extensionListening', { port: s.extension.port })}
-                </span>
+                {!tools ? (
+                  <LoaderCircle size={14} className="spin" />
+                ) : tools.rpcRunning ? (
+                  <span className="badge success">
+                    <CircleCheck size={12} /> {t('set.extensionListening', { port: s.extension.port })}
+                  </span>
+                ) : (
+                  <span className="badge danger">
+                    <CircleX size={12} /> {t('set.extensionDisabled')}
+                  </span>
+                )}
               </Setting>
               <Setting label={t('set.extensionAllowLan')} hint={t('set.extensionAllowLanHint')}>
                 <Switch
@@ -736,7 +879,15 @@ export function SettingsView({ initialSection }: { initialSection?: string } = {
                   }}
                 />
               </Setting>
-              <Setting label={t('set.extensionToken')} hint={t('set.extensionTokenHint')} stack>
+              <Setting
+                label={language === 'fa' ? 'توکن امنیتی بریج' : 'Bridge Security Token'}
+                hint={
+                  language === 'fa'
+                    ? 'از این توکن برای اتصال امن اپلیکیشن موبایل GRabbit یا کلاینت‌های محلی استفاده کنید.'
+                    : 'Use this token to authorize requests from the GRabbit mobile companion app or local clients.'
+                }
+                stack
+              >
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center', width: '100%' }}>
                   <input
                     className="input mono"
@@ -789,7 +940,7 @@ export function SettingsView({ initialSection }: { initialSection?: string } = {
                 {key === 'ytdlp' && (
                   <button
                     className="btn"
-                    disabled={updating}
+                    disabled={updating || installingTool !== null}
                     onClick={async () => {
                       setUpdating(true);
                       try {
@@ -805,6 +956,34 @@ export function SettingsView({ initialSection }: { initialSection?: string } = {
                   >
                     <RotateCw size={14} className={updating ? 'spin' : ''} />
                     {updating ? t('set.updating') : tools?.ytdlp.version ? t('set.updateYtdlp') : t('set.installYtdlp')}
+                  </button>
+                )}
+                {(key === 'ffmpeg' || key === 'ffprobe') && tools && !info?.version && (
+                  <button
+                    className="btn"
+                    disabled={installingTool !== null || updating}
+                    onClick={() => void installBinary('ffmpeg')}
+                  >
+                    {installingTool === 'ffmpeg' ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />}
+                    {installingTool === 'ffmpeg'
+                      ? t('set.updating')
+                      : language === 'fa'
+                        ? 'نصب / تعمیر'
+                        : 'Install / Repair'}
+                  </button>
+                )}
+                {key === 'aria2' && tools && !info?.version && (
+                  <button
+                    className="btn"
+                    disabled={installingTool !== null || updating}
+                    onClick={() => void installBinary('aria2')}
+                  >
+                    {installingTool === 'aria2' ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />}
+                    {installingTool === 'aria2'
+                      ? t('set.updating')
+                      : language === 'fa'
+                        ? 'نصب / تعمیر'
+                        : 'Install / Repair'}
                   </button>
                 )}
               </Setting>

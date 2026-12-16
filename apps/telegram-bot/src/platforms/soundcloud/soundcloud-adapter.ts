@@ -121,22 +121,26 @@ export class SoundCloudAdapter implements IPlatformAdapter {
 
   public async download(request: DownloadRequest): Promise<DownloadResult> {
     const outputTemplate = `${request.outputPath}/%(uploader).50s-%(title).50s-%(id)s.%(ext)s`;
+    const extraArgs = [
+      '--extract-audio',
+      '--audio-format',
+      'mp3',
+      '--audio-quality',
+      '0',
+      '--embed-metadata',
+      '--embed-thumbnail',
+      '--convert-thumbnails',
+      'jpg',
+    ];
+    if (request.timeRange) {
+      extraArgs.push('--download-sections', `*${request.timeRange}`);
+    }
 
     const downloadedPath = await this.ytdlp.downloadMedia({
       url: request.url,
       formatSelector: 'bestaudio/best',
       outputTemplate,
-      extraArgs: [
-        '--extract-audio',
-        '--audio-format',
-        'mp3',
-        '--audio-quality',
-        '0',
-        '--embed-metadata',
-        '--embed-thumbnail',
-        '--convert-thumbnails',
-        'jpg',
-      ],
+      extraArgs,
       onProgress: request.onProgress,
       signal: request.signal,
     });

@@ -509,20 +509,12 @@ describe('DesktopRpcBridge', () => {
       expect(statuses[300]).toBe(429);
     });
 
-    it("only installs extension updates from this project's GitHub releases", async () => {
-      const fetchSpy = vi.spyOn(globalThis, 'fetch');
-      for (const downloadUrl of [
-        'https://evil.example/ext.zip',
-        'http://github.com/darka1pha/GRabbit-APP/releases/download/v1/ext.zip',
-        'https://github.com/someone-else/GRabbit-APP/releases/download/v1/ext.zip',
-        'https://github.com/darka1pha/GRabbit-APP/releases/download/v1/ext.exe',
-        'https://github.com/darka1pha/GRabbit-APP/releases/download/v1/../../../x.zip',
-      ]) {
-        expect((await post('/extension/update', { downloadUrl, version: '9.9.9' })).status, downloadUrl).toBe(400);
-      }
-      // Only the test's own calls to the bridge went out: the bridge fetched nothing
-      expect(fetchSpy.mock.calls.every(([u]) => String(u).startsWith(`http://127.0.0.1:${TEST_PORT}`))).toBe(true);
-      fetchSpy.mockRestore();
+    it('returns 404 for removed legacy /extension/update endpoint', async () => {
+      const res = await post('/extension/update', {
+        downloadUrl: 'https://github.com/darka1pha/GRabbit-APP/releases/download/v1/ext.zip',
+        version: '9.9.9',
+      });
+      expect(res.status).toBe(404);
     });
   });
 

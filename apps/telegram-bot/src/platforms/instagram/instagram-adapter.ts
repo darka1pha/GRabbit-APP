@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { PLATFORMS } from '../../config/constants.js';
 import {
   IPlatformAdapter,
@@ -7,7 +10,7 @@ import {
 } from '../../core/types/platform.js';
 import { YtDlpRunner } from '../../services/downloads/ytdlp-runner.js';
 import { sanitizeFilename } from '../../security/filename.js';
-import { getConfig } from '../../config/env.js';
+import { getConfig, resolveTempDir } from '../../config/env.js';
 import { extractMediaOptionsFromFormats } from '../youtube/youtube-adapter.js';
 
 export class InstagramAdapter implements IPlatformAdapter {
@@ -18,13 +21,34 @@ export class InstagramAdapter implements IPlatformAdapter {
     this.ytdlp = ytdlpRunner || new YtDlpRunner();
   }
 
-  private getExtraArgs(): string[] {
-    const extraArgs: string[] = [];
-    const sessionId = getConfig().INSTAGRAM_SESSION_ID;
-    if (sessionId) {
-      extraArgs.push('--add-header', `Cookie: sessionid=${sessionId}`);
+  /**
+   * Runs `fn` with a temporary Netscape cookies file when `INSTAGRAM_SESSION_ID` is configured,
+   * avoiding leaking the session cookie in process CLI arguments or logs.
+   */
+  private async withSessionCookies<T>(fn: (extraArgs: string[]) => Promise<T>): Promise<T> {
+    const rawSessionId = getConfig().INSTAGRAM_SESSION_ID;
+    const sessionId = rawSessionId?.replace(/[\r\n\t]/g, '').trim();
+    if (!sessionId) {
+      return fn([]);
     }
-    return extraArgs;
+
+    const tempDir = resolveTempDir();
+    mkdirSync(tempDir, { recursive: true });
+    const cookiePath = join(tempDir, `instagram_cookies_${randomUUID()}.txt`);
+    const content = [
+      '# Netscape HTTP Cookie File',
+      `.instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\t${sessionId}`,
+      '',
+    ].join('\n');
+
+    writeFileSync(cookiePath, content, { encoding: 'utf8', mode: 0o600 });
+    try {
+      return await fn(['--cookies', cookiePath]);
+    } finally {
+      try {
+        rmSync(cookiePath, { force: true });
+      } catch {}
+    }
   }
 
   public matches(url: string): boolean {
@@ -49,7 +73,9 @@ export class InstagramAdapter implements IPlatformAdapter {
   }
 
   public async fetchMetadata(url: string): Promise<PlatformMetadata> {
-    const raw = await this.ytdlp.getMetadata(url, this.getExtraArgs());
+    const raw = await this.withSessionCookies((cookieArgs) =>
+      this.ytdlp.getMetadata(url, cookieArgs)
+    );
 
     const availableOptions = extractMediaOptionsFromFormats(raw, {
       includeAudio: true,
@@ -85,22 +111,6 @@ export class InstagramAdapter implements IPlatformAdapter {
     const isAudio = request.format === 'audio';
     const ext = isAudio ? 'mp3' : 'mp4';
     const outputTemplate = `${request.outputPath}/instagram-%(id)s.%(ext)s`;
-    const extraArgs: string[] = [...this.getExtraArgs(), '--embed-metadata'];
-
-    if (isAudio) {
-      extraArgs.push(
-        '--extract-audio',
-        '--audio-format',
-        'mp3',
-        '--audio-quality',
-        '0',
-        '--embed-thumbnail',
-        '--convert-thumbnails',
-        'jpg'
-      );
-    } else {
-      extraArgs.push('--merge-output-format', 'mp4');
-    }
 
     let formatSelector = 'bestvideo+bestaudio/best';
     if (isAudio) {
@@ -114,13 +124,34 @@ export class InstagramAdapter implements IPlatformAdapter {
       formatSelector = request.qualityId;
     }
 
-    const downloadedPath = await this.ytdlp.downloadMedia({
-      url: request.url,
-      formatSelector,
-      outputTemplate,
-      extraArgs,
-      onProgress: request.onProgress,
-      signal: request.signal,
+    const downloadedPath = await this.withSessionCookies((cookieArgs) => {
+      const extraArgs: string[] = [...cookieArgs, '--embed-metadata'];
+      if (request.timeRange) {
+        extraArgs.push('--download-sections', `*${request.timeRange}`);
+      }
+      if (isAudio) {
+        extraArgs.push(
+          '--extract-audio',
+          '--audio-format',
+          'mp3',
+          '--audio-quality',
+          '0',
+          '--embed-thumbnail',
+          '--convert-thumbnails',
+          'jpg'
+        );
+      } else {
+        extraArgs.push('--merge-output-format', 'mp4');
+      }
+
+      return this.ytdlp.downloadMedia({
+        url: request.url,
+        formatSelector,
+        outputTemplate,
+        extraArgs,
+        onProgress: request.onProgress,
+        signal: request.signal,
+      });
     });
 
     const safeName = sanitizeFilename(

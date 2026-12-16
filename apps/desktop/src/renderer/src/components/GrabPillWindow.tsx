@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, Sparkles, X } from 'lucide-react';
+import { isMagnetLink } from '@grabbit/utils';
 import { api } from '../state';
 import { isHttpUrl, looksLikeDirectFile } from '../format';
 import { createTranslator } from '../i18n';
@@ -9,15 +10,25 @@ export function GrabPillWindow() {
   const [url, setUrl] = useState('');
   const [language, setLanguage] = useState<'en' | 'fa'>('en');
   const [theme, setTheme] = useState<'system' | 'light' | 'dark'>('system');
+  const [prefersDark, setPrefersDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    void api.settings.get().then((s) => {
-      setLanguage(s.language || 'en');
-      setTheme(s.theme || 'system');
-    });
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onMq = () => setPrefersDark(mq.matches);
+    mq.addEventListener('change', onMq);
+
+    const loadSettings = () => {
+      void api.settings.get().then((s) => {
+        setLanguage(s.language || 'en');
+        setTheme(s.theme || 'system');
+      });
+    };
+
+    loadSettings();
 
     const offInit = api.pill.onInit((data) => {
+      loadSettings();
       if (data.clipboardUrl) {
         setUrl(data.clipboardUrl);
       }
@@ -30,27 +41,29 @@ export function GrabPillWindow() {
     });
 
     return () => {
+      mq.removeEventListener('change', onMq);
       offInit();
     };
   }, []);
 
-  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
   const isDark = theme === 'system' ? prefersDark : theme === 'dark';
   const t = createTranslator(language);
 
   useEffect(() => {
     document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+    document.documentElement.lang = language;
     document.documentElement.dir = language === 'fa' ? 'rtl' : 'ltr';
   }, [isDark, language]);
 
-  const hasUrl = isHttpUrl(url.trim());
-  const isDirectFile = hasUrl && looksLikeDirectFile(url.trim());
+  const trimmedUrl = url.trim();
+  const isMagnet = isMagnetLink(trimmedUrl);
+  const hasUrl = isHttpUrl(trimmedUrl) || isMagnet;
+  const isDirectFile = !isMagnet && hasUrl && looksLikeDirectFile(trimmedUrl);
 
   function handleSubmit(action?: 'grab' | 'download') {
-    const trimmed = url.trim();
-    if (!trimmed) return;
-    const finalAction = action ?? (isDirectFile ? 'download' : 'grab');
-    void api.pill.submit(trimmed, finalAction);
+    if (!trimmedUrl) return;
+    const finalAction = isMagnet ? 'download' : (action ?? (isDirectFile ? 'download' : 'grab'));
+    void api.pill.submit(trimmedUrl, finalAction);
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {

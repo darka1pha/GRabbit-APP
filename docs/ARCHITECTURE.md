@@ -17,8 +17,7 @@ GRabbitApp/
 │   ├── types/                  # Shared TypeScript interfaces & types
 │   ├── schemas/                # Zod validation schemas
 │   ├── utils/                  # Shared formatting and math utilities
-│   ├── config/                 # Common configuration defaults and constants
-│   └── extension/              # Manifest V3 browser companion (Chrome, Edge, Firefox, Brave)
+│   └── config/                 # Common configuration defaults and constants
 │
 ├── docs/                       # Architecture and developer guides
 ├── .github/workflows/          # CI/CD pipelines
@@ -36,5 +35,4 @@ GRabbitApp/
 - **`@grabbit/utils`**: Zero-dependency helpers (format bytes, calculate download ETA, filename sanitization).
 - **`@grabbit/core`**: Domain logic (platform identification, segment chunk calculation).
 - **`@grabbit/api`**: Common API interfaces and client implementation.
-- **`@grabbit/extension`**: IDM-style browser companion extension (Manifest V3) for download interception, context menu integration, and video stream sniffing.
 

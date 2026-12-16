@@ -1,13 +1,13 @@
 import { existsSync, mkdirSync, rmSync, readdirSync, statSync } from 'node:fs';
-import { resolve, join } from 'node:path';
-import { getConfig } from '../../config/env.js';
+import { join } from 'node:path';
+import { resolveTempDir } from '../../config/env.js';
 import { logger } from '../../observability/logger.js';
 
 export class TempStorageManager {
   private baseDir: string;
 
   constructor(baseDir?: string) {
-    this.baseDir = resolve(process.cwd(), baseDir || getConfig().TEMP_DIR);
+    this.baseDir = resolveTempDir(baseDir);
     if (!existsSync(this.baseDir)) {
       mkdirSync(this.baseDir, { recursive: true });
     }
@@ -45,10 +45,14 @@ export class TempStorageManager {
       const entries = readdirSync(this.baseDir);
       for (const entry of entries) {
         const fullPath = join(this.baseDir, entry);
-        const stats = statSync(fullPath);
-        if (stats.isDirectory() && now - stats.mtimeMs > ttlMs) {
-          rmSync(fullPath, { recursive: true, force: true });
-          logger.info({ path: fullPath }, 'Purged expired temporary directory');
+        try {
+          const stats = statSync(fullPath);
+          if (stats.isDirectory() && now - stats.mtimeMs > ttlMs) {
+            rmSync(fullPath, { recursive: true, force: true });
+            logger.info({ path: fullPath }, 'Purged expired temporary directory');
+          }
+        } catch (entryErr) {
+          logger.debug({ err: entryErr, path: fullPath }, 'Skipping temp entry during stale cleanup');
         }
       }
     } catch (err) {

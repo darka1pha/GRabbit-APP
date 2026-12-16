@@ -1,6 +1,7 @@
 package expo.modules.grabbitytdlp
 
 import android.content.Context
+import android.content.Intent
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -14,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * On-device yt-dlp and FFmpeg (youtubedl-android), so the mobile app resolves, downloads and
@@ -26,6 +28,15 @@ class GrabbitYtDlpModule : Module() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val initLock = Any()
   @Volatile private var initialized = false
+  private val cancelledProcessIds = ConcurrentHashMap.newKeySet<String>()
+  private val activeFfmpegProcesses = ConcurrentHashMap<String, Process>()
+  @Volatile private var initialSharedText: String? = null
+
+  private fun extractSharedText(intent: Intent?): String? {
+    if (intent?.action != Intent.ACTION_SEND) return null
+    val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+    return if (!text.isNullOrEmpty()) text else null
+  }
 
   private val context: Context
     get() = appContext.reactContext?.applicationContext
@@ -66,9 +77,47 @@ class GrabbitYtDlpModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("GrabbitYtDlp")
 
-    Events("onOutput")
+    Events("onOutput", "onSharedText")
+
+    OnCreate {
+      extractSharedText(appContext.currentActivity?.intent)?.let { text ->
+        initialSharedText = text
+      }
+    }
+
+    OnNewIntent { intent ->
+      extractSharedText(intent)?.let { text ->
+        sendEvent("onSharedText", mapOf("text" to text))
+      }
+    }
+
+    /** Returns and clears any initial ACTION_SEND text that launched the app. */
+    AsyncFunction("getInitialSharedText") {
+      val current = initialSharedText ?: extractSharedText(appContext.currentActivity?.intent)
+      initialSharedText = null
+      if (current != null) {
+        try {
+          val activityIntent = appContext.currentActivity?.intent
+          if (activityIntent?.action == Intent.ACTION_SEND) {
+            activityIntent.removeExtra(Intent.EXTRA_TEXT)
+          }
+        } catch (_: Throwable) {
+          // ignore
+        }
+      }
+      current
+    }
 
     OnDestroy {
+      for ((_, proc) in activeFfmpegProcesses) {
+        try {
+          proc.destroyForcibly()
+        } catch (_: Throwable) {
+          // ignore
+        }
+      }
+      activeFfmpegProcesses.clear()
+      cancelledProcessIds.clear()
       scope.cancel()
     }
 
@@ -109,7 +158,15 @@ class GrabbitYtDlpModule : Module() {
     AsyncFunction("execute") { processId: String, url: String, args: List<String>, promise: Promise ->
       scope.launch {
         try {
+          if (cancelledProcessIds.remove(processId)) {
+            promise.reject("ERR_CANCELED", "Canceled", null)
+            return@launch
+          }
           ensureInitialized()
+          if (cancelledProcessIds.remove(processId)) {
+            promise.reject("ERR_CANCELED", "Canceled", null)
+            return@launch
+          }
           val request = YoutubeDLRequest(url)
           request.addCommands(args)
           val response = YoutubeDL.getInstance().execute(
@@ -128,13 +185,31 @@ class GrabbitYtDlpModule : Module() {
           promise.reject("ERR_CANCELED", "Canceled", e)
         } catch (e: Throwable) {
           promise.reject("ERR_YTDLP", e.message ?: "yt-dlp failed", e)
+        } finally {
+          cancelledProcessIds.remove(processId)
         }
       }
     }
 
-    /** Stops a running execute() call. Returns false when no such process is running. */
+    /** Stops a running execute() or ffmpeg call. Tracks early cancels before process registration. */
     Function("cancel") { processId: String ->
-      YoutubeDL.getInstance().destroyProcessById(processId)
+      cancelledProcessIds.add(processId)
+      val ffmpegProc = activeFfmpegProcesses.remove(processId)
+      var destroyed = false
+      if (ffmpegProc != null) {
+        try {
+          ffmpegProc.destroyForcibly()
+          destroyed = true
+        } catch (_: Throwable) {
+          // ignore
+        }
+      }
+      val ytdlpDestroyed = try {
+        YoutubeDL.getInstance().destroyProcessById(processId)
+      } catch (_: Throwable) {
+        false
+      }
+      destroyed || ytdlpDestroyed
     }
 
     /**
@@ -142,28 +217,58 @@ class GrabbitYtDlpModule : Module() {
      * Resolves {exitCode, err} with the last part of FFmpeg's log.
      */
     AsyncFunction("ffmpeg") { args: List<String>, promise: Promise ->
-      scope.launch {
-        try {
-          ensureInitialized()
-          val ctx = context
-          val binary = File(ctx.applicationInfo.nativeLibraryDir, "libffmpeg.so")
-          val packages = File(ctx.noBackupFilesDir, "youtubedl-android/packages")
-          val builder = ProcessBuilder(listOf(binary.absolutePath) + args).redirectErrorStream(true)
-          builder.environment().apply {
-            this["LD_LIBRARY_PATH"] = listOf(
-              File(packages, "ffmpeg/usr/lib").absolutePath,
-              File(packages, "python/usr/lib").absolutePath
-            ).joinToString(":")
-            this["TMPDIR"] = ctx.cacheDir.absolutePath
-            this["HOME"] = ctx.cacheDir.absolutePath
-          }
-          val process = builder.start()
-          val log = process.inputStream.bufferedReader().readText()
-          val exitCode = process.waitFor()
-          promise.resolve(mapOf("exitCode" to exitCode, "err" to log.takeLast(4000)))
-        } catch (e: Throwable) {
-          promise.reject("ERR_FFMPEG", e.message ?: "FFmpeg failed", e)
+      val autoId = "ffmpeg-${System.nanoTime()}"
+      runFfmpegProcess(autoId, args, promise)
+    }
+
+    /**
+     * Runs the bundled FFmpeg binary with an explicit processId so cancel(processId) can stop it.
+     */
+    AsyncFunction("ffmpegWithId") { processId: String, args: List<String>, promise: Promise ->
+      runFfmpegProcess(processId, args, promise)
+    }
+  }
+
+  private fun runFfmpegProcess(processId: String, args: List<String>, promise: Promise) {
+    scope.launch {
+      var process: Process? = null
+      try {
+        if (cancelledProcessIds.remove(processId)) {
+          promise.reject("ERR_CANCELED", "Canceled", null)
+          return@launch
         }
+        ensureInitialized()
+        if (cancelledProcessIds.remove(processId)) {
+          promise.reject("ERR_CANCELED", "Canceled", null)
+          return@launch
+        }
+        val ctx = context
+        val binary = File(ctx.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+        val packages = File(ctx.noBackupFilesDir, "youtubedl-android/packages")
+        val builder = ProcessBuilder(listOf(binary.absolutePath) + args).redirectErrorStream(true)
+        builder.environment().apply {
+          this["LD_LIBRARY_PATH"] = listOf(
+            File(packages, "ffmpeg/usr/lib").absolutePath,
+            File(packages, "python/usr/lib").absolutePath
+          ).joinToString(":")
+          this["TMPDIR"] = ctx.cacheDir.absolutePath
+          this["HOME"] = ctx.cacheDir.absolutePath
+        }
+        process = builder.start()
+        activeFfmpegProcesses[processId] = process
+        if (cancelledProcessIds.remove(processId)) {
+          process.destroyForcibly()
+          promise.reject("ERR_CANCELED", "Canceled", null)
+          return@launch
+        }
+        val log = process.inputStream.bufferedReader().readText()
+        val exitCode = process.waitFor()
+        promise.resolve(mapOf("exitCode" to exitCode, "err" to log.takeLast(4000)))
+      } catch (e: Throwable) {
+        promise.reject("ERR_FFMPEG", e.message ?: "FFmpeg failed", e)
+      } finally {
+        activeFfmpegProcesses.remove(processId)
+        cancelledProcessIds.remove(processId)
       }
     }
   }

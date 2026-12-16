@@ -19,9 +19,14 @@ try {
   // Not available in non-standard runtimes / tests
 }
 
+export const ONGOING_DOWNLOAD_NOTIFICATION_ID = 'grabbit-active-download';
+const ONGOING_UPDATE_THROTTLE_MS = 1000;
+
 class NotificationService {
   private initialized = false;
   private channelId = 'grabbit_downloads';
+  private lastOngoingUpdateAt = 0;
+  private hasOngoingNotification = false;
 
   async init(): Promise<boolean> {
     if (this.initialized || Platform.OS === 'web') return this.initialized;
@@ -69,7 +74,7 @@ class NotificationService {
           data: { taskId: task.id, localUri: task.localUri, action: 'open_item' },
           sound: true,
         },
-        trigger: null, // deliver immediately
+        trigger: Platform.OS === 'android' ? ({ channelId: this.channelId } as any) : null,
       });
     } catch (err) {
       console.warn('Failed to schedule completion notification:', err);
@@ -90,10 +95,77 @@ class NotificationService {
           data: { taskId: task.id, action: 'view_error' },
           sound: true,
         },
-        trigger: null, // deliver immediately
+        trigger: Platform.OS === 'android' ? ({ channelId: this.channelId } as any) : null,
       });
     } catch (err) {
       console.warn('Failed to schedule failure notification:', err);
+    }
+  }
+
+  async updateOngoingDownloadNotification(
+    activeCount: number,
+    title: string,
+    progressPct: number,
+    speedText?: string,
+    force = false
+  ) {
+    if (Platform.OS !== 'android') return;
+
+    const settings = mobileSettingsManager.getSettings();
+    if (!settings.notificationsEnabled || activeCount <= 0) {
+      if (this.hasOngoingNotification) {
+        await this.clearOngoingDownloadNotification();
+      }
+      return;
+    }
+
+    const now = Date.now();
+    if (!force && this.hasOngoingNotification && now - this.lastOngoingUpdateAt < ONGOING_UPDATE_THROTTLE_MS) {
+      return;
+    }
+    this.lastOngoingUpdateAt = now;
+
+    try {
+      await this.init();
+      const pct = Math.round(Math.max(0, Math.min(100, progressPct)));
+      const notifTitle =
+        activeCount > 1
+          ? `Downloading ${activeCount} files (${pct}%)`
+          : `Downloading (${pct}%)`;
+      const notifBody = speedText ? `${title} • ${speedText}` : title;
+
+      await Notifications.scheduleNotificationAsync({
+        identifier: ONGOING_DOWNLOAD_NOTIFICATION_ID,
+        content: {
+          title: notifTitle,
+          body: notifBody,
+          data: { action: 'open_downloads' },
+          sticky: true,
+          autoDismiss: false,
+          sound: false,
+        },
+        trigger: { channelId: this.channelId } as any,
+      });
+      this.hasOngoingNotification = true;
+    } catch (err) {
+      console.warn('Failed to update ongoing download notification:', err);
+    }
+  }
+
+  async clearOngoingDownloadNotification() {
+    if (Platform.OS !== 'android') return;
+    this.hasOngoingNotification = false;
+    this.lastOngoingUpdateAt = 0;
+
+    try {
+      if (typeof Notifications.dismissNotificationAsync === 'function') {
+        await Notifications.dismissNotificationAsync(ONGOING_DOWNLOAD_NOTIFICATION_ID);
+      }
+      if (typeof Notifications.cancelScheduledNotificationAsync === 'function') {
+        await Notifications.cancelScheduledNotificationAsync(ONGOING_DOWNLOAD_NOTIFICATION_ID);
+      }
+    } catch {
+      // Ignore if notification was already dismissed
     }
   }
 

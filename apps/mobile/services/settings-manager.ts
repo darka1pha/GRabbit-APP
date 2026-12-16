@@ -1,5 +1,5 @@
 import * as FileSystem from 'expo-file-system/legacy';
-import { DeepPartial } from '@grabbit/types';
+import type { DeepPartial, MediaOption } from '@grabbit/types';
 
 export interface MobileSettings {
   theme: 'system' | 'light' | 'dark';
@@ -131,4 +131,59 @@ class MobileSettingsManager {
 }
 
 export const mobileSettingsManager = new MobileSettingsManager();
+
+export type FormatPreferenceSettings = Pick<MobileSettings, 'defaultAudioFormat' | 'defaultVideoQuality'>;
+
+/** Returns true if a MediaOption matches the user's preferred audio format or video quality. */
+export function isPreferredMediaOption(opt: MediaOption, prefs: FormatPreferenceSettings): boolean {
+  if (opt.format === 'video') {
+    return opt.qualityId.toLowerCase() === prefs.defaultVideoQuality.toLowerCase();
+  }
+  const target = prefs.defaultAudioFormat.toLowerCase();
+  return opt.extension.toLowerCase() === target || opt.qualityId.toLowerCase().startsWith(target);
+}
+
+/** Picks the user's preferred MediaOption from a resolved item's available options. */
+export function pickPreferredMediaOption(
+  options: MediaOption[],
+  prefs: FormatPreferenceSettings
+): MediaOption | null {
+  if (options.length === 0) return null;
+
+  const hasVideo = options.some((o) => o.format === 'video');
+  if (hasVideo) {
+    const preferredVideo = options.find(
+      (o) => o.format === 'video' && o.qualityId.toLowerCase() === prefs.defaultVideoQuality.toLowerCase()
+    );
+    if (preferredVideo) return preferredVideo;
+  }
+
+  const targetAudio = prefs.defaultAudioFormat.toLowerCase();
+  const preferredAudio = options.find(
+    (o) =>
+      o.format === 'audio' &&
+      (o.extension.toLowerCase() === targetAudio || o.qualityId.toLowerCase().startsWith(targetAudio))
+  );
+  if (preferredAudio) return preferredAudio;
+
+  return options[0];
+}
+
+/** Resolves the default collection batch format (`audio:mp3`, `video:1080p`, etc.) from user settings. */
+export function getDefaultCollectionFormat(
+  prefs: FormatPreferenceSettings,
+  withoutFfmpeg: boolean
+): string {
+  const allowed = withoutFfmpeg
+    ? ['audio:m4a', 'video:720p']
+    : ['audio:mp3', 'audio:m4a', 'audio:flac', 'video:2160p', 'video:1080p', 'video:720p', 'video:480p'];
+
+  const audioCandidate = `audio:${prefs.defaultAudioFormat}`;
+  if (allowed.includes(audioCandidate)) return audioCandidate;
+
+  const videoCandidate = `video:${prefs.defaultVideoQuality}`;
+  if (allowed.includes(videoCandidate)) return videoCandidate;
+
+  return allowed[0];
+}
 

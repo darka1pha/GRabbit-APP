@@ -1,9 +1,8 @@
 // YouTube cookies.txt handling for the admin panel: parsing, merging, saving and diagnostics.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { getConfig } from '../../config/env.js';
+import { dirname, join } from 'node:path';
+import { resolveTempDir } from '../../config/env.js';
 
 export const YOUTUBE_AUTH_COOKIE_NAMES = new Set([
   'SID',
@@ -39,14 +38,12 @@ interface ParsedCookieEntry {
   value: string;
 }
 
-const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-
 export function getManagedCookiesFilePath(): string {
-  return resolve(PACKAGE_ROOT, getConfig().TEMP_DIR, 'youtube_cookies.txt');
+  return join(resolveTempDir(), 'youtube_cookies.txt');
 }
 
 export function getRuntimeCookiesFilePath(): string {
-  return resolve(PACKAGE_ROOT, getConfig().TEMP_DIR, 'youtube_cookies_runtime.txt');
+  return join(resolveTempDir(), 'youtube_cookies_runtime.txt');
 }
 
 export function parseCookiesFromText(rawContent: string): ParsedCookieEntry[] {

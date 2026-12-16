@@ -1,15 +1,28 @@
+import { execFile } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { logger } from './logger.js';
 
 /**
  * Small HTTP server for the container and for monitoring:
- *   GET /healthz  liveness: the process is up and not shutting down
+ *   GET /healthz  liveness: the process is up and not shutting down (plus optional tools & queue diagnostics)
  *   GET /readyz   readiness: Redis and PostgreSQL answer (503 with details when not)
  *   GET /metrics  Prometheus text: queue depth, job outcomes, process memory and uptime
  * It listens on loopback by default (Docker's HEALTHCHECK runs inside the container); set
  * HEALTH_HOST=0.0.0.0 to let a Prometheus container on the same network scrape it.
  */
+
+export interface ToolAvailability {
+  ytDlp: boolean;
+  ffmpeg: boolean;
+  ffprobe: boolean;
+}
+
+export interface QueueSummary {
+  waiting: number;
+  active: number;
+  failed: number;
+}
 
 export interface HealthDeps {
   /** Named checks; each resolves when healthy and rejects (or times out) when not. */
@@ -18,6 +31,64 @@ export interface HealthDeps {
   jobCounts: () => Promise<Record<string, number>>;
   isShuttingDown: () => boolean;
   checkTimeoutMs?: number;
+  /** Optional binary availability probe (cached/non-blocking so /healthz stays fast). */
+  toolAvailability?: () => Promise<ToolAvailability> | ToolAvailability;
+  /** Optional explicit queue summary getter; falls back to deriving from jobCounts when omitted. */
+  queueStats?: () => Promise<QueueSummary>;
+}
+
+export type HealthServerOptions = HealthDeps;
+
+function probeBinary(binaryPath: string, args: string[], timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      execFile(binaryPath, args, { timeout: timeoutMs, windowsHide: true }, (err) => {
+        resolve(!err);
+      });
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+/**
+ * Creates a cached, non-blocking probe checking whether yt-dlp, ffmpeg, and ffprobe
+ * are executable on the host. Concurrent calls share the same in-flight check.
+ */
+export function createCachedToolProbe(
+  binaries: { ytDlp: string; ffmpeg: string; ffprobe: string },
+  options?: { ttlMs?: number; timeoutMs?: number }
+): () => Promise<ToolAvailability> {
+  const ttlMs = options?.ttlMs ?? 60_000;
+  const timeoutMs = options?.timeoutMs ?? 2_000;
+  let cached: { value: ToolAvailability; expiresAt: number } | null = null;
+  let inFlight: Promise<ToolAvailability> | null = null;
+
+  return () => {
+    const now = Date.now();
+    if (cached && now < cached.expiresAt) {
+      return Promise.resolve(cached.value);
+    }
+    if (inFlight) {
+      return inFlight;
+    }
+
+    inFlight = Promise.all([
+      probeBinary(binaries.ytDlp, ['--version'], timeoutMs),
+      probeBinary(binaries.ffmpeg, ['-version'], timeoutMs),
+      probeBinary(binaries.ffprobe, ['-version'], timeoutMs),
+    ])
+      .then(([ytDlp, ffmpeg, ffprobe]) => {
+        const value: ToolAvailability = { ytDlp, ffmpeg, ffprobe };
+        cached = { value, expiresAt: Date.now() + ttlMs };
+        return value;
+      })
+      .finally(() => {
+        inFlight = null;
+      });
+
+    return inFlight;
+  };
 }
 
 /** Job outcomes counted since start, by the worker. */
@@ -91,6 +162,33 @@ export async function renderMetrics(deps: HealthDeps): Promise<string> {
   return lines.join('\n') + '\n';
 }
 
+async function readToolAvailability(deps: HealthDeps): Promise<ToolAvailability | undefined> {
+  if (!deps.toolAvailability) return undefined;
+  try {
+    return await withTimeout(Promise.resolve(deps.toolAvailability()), deps.checkTimeoutMs ?? 2000);
+  } catch (err) {
+    logger.warn({ err }, 'Could not read tool availability for health endpoint');
+    return undefined;
+  }
+}
+
+async function readQueueSummary(deps: HealthDeps): Promise<QueueSummary | undefined> {
+  try {
+    const raw = await withTimeout<QueueSummary | Record<string, number>>(
+      deps.queueStats ? deps.queueStats() : deps.jobCounts(),
+      deps.checkTimeoutMs ?? 2000
+    );
+    return {
+      waiting: Number(raw.waiting) || 0,
+      active: Number(raw.active) || 0,
+      failed: Number(raw.failed) || 0,
+    };
+  } catch (err) {
+    logger.warn({ err }, 'Could not read queue stats for health endpoint');
+    return undefined;
+  }
+}
+
 export function startHealthServer(deps: HealthDeps, port: number, host: string): Promise<Server> {
   const server = createServer((req, res) => {
     const send = (status: number, body: string, type = 'application/json') => {
@@ -102,10 +200,23 @@ export function startHealthServer(deps: HealthDeps, port: number, host: string):
 
     if (path === '/healthz') {
       const down = deps.isShuttingDown();
-      return send(down ? 503 : 200, JSON.stringify({ status: down ? 'shutting_down' : 'ok' }));
+      void Promise.all([readToolAvailability(deps), readQueueSummary(deps)]).then(([tools, queue]) => {
+        const payload: Record<string, unknown> = { status: down ? 'shutting_down' : 'ok' };
+        if (tools) payload.tools = tools;
+        if (queue) payload.queue = queue;
+        send(down ? 503 : 200, JSON.stringify(payload));
+      });
+      return;
     }
     if (path === '/readyz') {
-      void runChecks(deps).then(({ ok, checks }) => send(ok ? 200 : 503, JSON.stringify({ status: ok ? 'ok' : 'unavailable', checks })));
+      void Promise.all([runChecks(deps), readToolAvailability(deps), readQueueSummary(deps)]).then(
+        ([{ ok, checks }, tools, queue]) => {
+          const payload: Record<string, unknown> = { status: ok ? 'ok' : 'unavailable', checks };
+          if (tools) payload.tools = tools;
+          if (queue) payload.queue = queue;
+          send(ok ? 200 : 503, JSON.stringify(payload));
+        }
+      );
       return;
     }
     if (path === '/metrics') {

@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Animated,
   PanResponder,
+  Platform,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
@@ -518,7 +519,11 @@ function MediaCardComponent({
                 </TouchableOpacity>
               )}
 
-              {!task.savedToLibrary && onSaveToLibrary && (
+              {!task.savedToLibrary &&
+                onSaveToLibrary &&
+                (task.category === 'video' ||
+                  task.category === 'images' ||
+                  (Platform.OS === 'android' && task.category === 'music')) && (
                 <TouchableOpacity
                   style={styles.actionBtn}
                   onPress={() => onSaveToLibrary(task.id)}

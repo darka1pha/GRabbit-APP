@@ -50,7 +50,8 @@ import { getMediaConfig } from './media/config';
 import { codeOf } from './media/errors';
 import { sanitizeFilename, splitExtension } from './media/filename';
 import { parseHttpUrl } from './media/url-parser';
-import { installYtDlp } from './paths';
+import { installAria2, installFfmpeg, installYtDlp } from './paths';
+import { builtInCookiesPath, captureCookiesWithBuiltInWindow, clearBuiltInCookies } from './media/cookie-capture';
 import type { ClipboardWatcher } from './clipboard-watcher';
 import type { AutoUpdaterService } from './updater';
 import type { Aria2Service } from './downloads/aria2';
@@ -71,6 +72,7 @@ export interface IpcDeps {
   updater: AutoUpdaterService;
   grabPill: GrabPillManager;
   aria2: Aria2Service;
+  isRpcRunning?(): boolean;
   createTransferLink?(itemId: string): LanTransferInfo | null;
   toggleMiniMode?(enable?: boolean): boolean;
   isMiniMode?(): boolean;
@@ -259,6 +261,24 @@ export function registerIpc(deps: IpcDeps): void {
   // ------------------------------------------------------------ media
   handle(IPC.mediaResolve, [z.string().trim().min(1).max(8192)], (url: string) => router.resolve(url));
   handle(IPC.mediaSearch, [z.string().trim().min(1).max(500), optional(z.number().int().min(1).max(50))], (query: string, limit?: number) => router.search(query, limit ?? 15));
+  handle(
+    IPC.mediaCaptureCookies,
+    [z.enum(['youtube', 'instagram', 'twitter', 'spotify'])],
+    async (site: 'youtube' | 'instagram' | 'twitter' | 'spotify') => {
+      const result = await captureCookiesWithBuiltInWindow(site, deps.dataDir, deps.getWindow());
+      if (result.count > 0) {
+        settings.update({ media: { cookiesFile: result.cookiesFile } });
+      }
+      return result;
+    }
+  );
+  handle(IPC.mediaClearBuiltInCookies, [], async () => {
+    await clearBuiltInCookies(deps.dataDir);
+    const current = settings.get().media.cookiesFile;
+    if (current && resolve(current).toLowerCase() === resolve(builtInCookiesPath(deps.dataDir)).toLowerCase()) {
+      settings.update({ media: { cookiesFile: '' } });
+    }
+  });
 
   // ------------------------------------------------------------ recognition
   handle(IPC.recognizeFile, [pathText], (path: string) => recognizer.identifyFile(path));
@@ -277,6 +297,7 @@ export function registerIpc(deps: IpcDeps): void {
       appVersion: deps.appVersion,
       dataDir: deps.dataDir,
       lanIp,
+      rpcRunning: deps.isRpcRunning?.() ?? false,
     };
   });
   handle(IPC.toolsUpdateYtDlp, [], async () => {
@@ -287,13 +308,30 @@ export function registerIpc(deps: IpcDeps): void {
     }
     return ytdlp.selfUpdate();
   });
+  handle(IPC.toolsInstall, [z.enum(['yt-dlp', 'ffmpeg', 'aria2'])], async (tool: 'yt-dlp' | 'ffmpeg' | 'aria2') => {
+    if (tool === 'yt-dlp') {
+      const path = await installYtDlp();
+      deps.refreshBinaries();
+      return `Installed yt-dlp to ${path}`;
+    }
+    if (tool === 'ffmpeg') {
+      const dir = await installFfmpeg();
+      deps.refreshBinaries();
+      return `Installed FFmpeg & FFprobe to ${dir}`;
+    }
+    const path = await installAria2();
+    deps.refreshBinaries();
+    return `Installed aria2c to ${path}`;
+  });
 
   // ------------------------------------------------------------ updater
+  handle(IPC.updaterGetStatus, [], () => deps.updater.getStatus());
   handle(IPC.updaterCheck, [], () => deps.updater.checkForUpdates());
   handle(IPC.updaterDownload, [], () => deps.updater.downloadUpdate());
   handle(IPC.updaterInstall, [], () => deps.updater.quitAndInstall());
 
   // ------------------------------------------------------------ grab pill
+  handle(IPC.pillShow, [], () => deps.grabPill.show());
   handle(IPC.pillHide, [], () => deps.grabPill.hide());
   handle(IPC.pillSubmit, [z.string().max(8192), optional(z.enum(['grab', 'download']))], (url: string, action?: 'grab' | 'download') => {
     deps.grabPill.submit(url, action);
