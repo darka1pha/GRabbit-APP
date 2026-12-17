@@ -72,6 +72,7 @@
   padding: 6px 8px;
   border-radius: 9px;
   cursor: pointer;
+  flex-shrink: 0;
   transition: background-color 0.12s ease;
 }
 .omnibar-recent-row:hover {
@@ -80,6 +81,7 @@
 .thumb.omnibar-recent-thumb,
 .omnibar-recent-thumb {
   width: 48px;
+  min-width: 48px;
   height: 30px;
   aspect-ratio: auto;
   border-radius: 6px;

@@ -196,9 +196,12 @@
 .recent-pin-btn.pinned {
   color: var(--accent);
 }
+.thumb.recent-thumb,
 .recent-thumb {
   width: 56px;
+  min-width: 56px;
   height: 36px;
+  aspect-ratio: auto;
   border-radius: 6px;
   flex-shrink: 0;
   object-fit: cover;
