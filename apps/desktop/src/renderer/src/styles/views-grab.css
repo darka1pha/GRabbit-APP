@@ -77,9 +77,11 @@
 .omnibar-recent-row:hover {
   background: var(--surface-2);
 }
+.thumb.omnibar-recent-thumb,
 .omnibar-recent-thumb {
-  width: 44px;
-  height: 28px;
+  width: 48px;
+  height: 30px;
+  aspect-ratio: auto;
   border-radius: 6px;
   object-fit: cover;
   flex-shrink: 0;
