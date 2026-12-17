@@ -31,6 +31,7 @@ describe('DesktopRpcBridge', () => {
   let addedItemCallback: DownloadItem | null = null;
   let addedCallbacks: DownloadItem[][] = [];
   const TEST_PORT = 31589;
+const TEST_DOWNLOAD_DIR = join(tmpdir(), 'grabbit-rpc-downloads');
   const TEST_TOKEN = 'secret-test-token-123';
   /** Stand-in for DNS: public by default, overridden per test. */
   let lookupHost: (hostname: string) => Promise<string[]>;
@@ -44,7 +45,7 @@ describe('DesktopRpcBridge', () => {
     currentSettings = {
       language: 'en',
       theme: 'system',
-      downloadDir: 'C:\\Downloads',
+      downloadDir: TEST_DOWNLOAD_DIR,
       categorySubfolders: true,
       maxConcurrent: 3,
       defaultConnections: 8,
@@ -99,7 +100,7 @@ describe('DesktopRpcBridge', () => {
       kind: 'http',
       url: 'https://example.com/archive.zip',
       fileName: 'archive.zip',
-      directory: 'C:\\Downloads',
+      directory: TEST_DOWNLOAD_DIR,
       category: 'compressed',
       status: 'downloading',
       totalBytes: 1048576,
@@ -399,17 +400,22 @@ describe('DesktopRpcBridge', () => {
     const lastDirectory = () => (mockManager.addHttp as any).mock.lastCall[0][0].directory;
 
     it('drops a folder outside the download folder', async () => {
-      for (const directory of ['C:\\Users\\me\\Startup', '..\\..\\Windows', 'C:\\Downloads\\..\\Elsewhere']) {
+      for (const directory of [
+        join(tmpdir(), 'grabbit-outside-startup'),
+        join('..', '..', 'Outside'),
+        join(TEST_DOWNLOAD_DIR, '..', 'Elsewhere'),
+      ]) {
         expect((await post('/downloads/add', { url: 'https://example.com/a.zip', directory })).status).toBe(200);
         expect(lastDirectory()).toBeUndefined();
       }
     });
 
     it('keeps a folder inside the download folder', async () => {
-      await post('/downloads/add', { url: 'https://example.com/a.zip', directory: 'C:\\Downloads\\Work' });
-      expect(lastDirectory()).toBe('C:\\Downloads\\Work');
-      await post('/downloads/add', { url: 'https://example.com/a.zip', directory: 'Sub\\Folder' });
-      expect(lastDirectory()).toBe('C:\\Downloads\\Sub\\Folder');
+      const workDir = join(TEST_DOWNLOAD_DIR, 'Work');
+      await post('/downloads/add', { url: 'https://example.com/a.zip', directory: workDir });
+      expect(lastDirectory()).toBe(workDir);
+      await post('/downloads/add', { url: 'https://example.com/a.zip', directory: join('Sub', 'Folder') });
+      expect(lastDirectory()).toBe(join(TEST_DOWNLOAD_DIR, 'Sub', 'Folder'));
     });
 
     it('rejects an oversized batch', async () => {

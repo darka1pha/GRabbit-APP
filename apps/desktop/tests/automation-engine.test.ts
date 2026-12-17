@@ -27,9 +27,9 @@ describe('Post-Download Automation & Rules Engine', () => {
         fileSize: 1048576,
       };
 
-      const result = await runCustomCommand('echo {fileName} ({fileSize} bytes)', vars);
+      const result = await runCustomCommand('echo {fileName} - {fileSize} bytes', vars);
       expect(result.success).toBe(true);
-      expect(result.output).toContain('test.zip (1048576 bytes)');
+      expect(result.output).toContain('test.zip - 1048576 bytes');
     });
 
     it('also passes the exact values as environment variables', async () => {
