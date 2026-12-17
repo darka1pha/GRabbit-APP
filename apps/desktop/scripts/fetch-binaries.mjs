@@ -287,14 +287,26 @@ if (!force && existsSync(aria2)) {
     rmSync(work, { recursive: true, force: true });
   }
   console.log(`saved   ${aria2} (${(statSync(aria2).size / 1048576).toFixed(1)} MB)`);
+} else if (targetPlatform === 'darwin') {
+  let systemAria2 = '';
+  try {
+    systemAria2 = execFileSync('which', ['aria2c'], { encoding: 'utf8' }).trim();
+  } catch {
+    systemAria2 = '';
+  }
+  if (systemAria2 && existsSync(systemAria2)) {
+    rmSync(aria2, { force: true });
+    copyFileSync(systemAria2, aria2);
+    ensureExecutable(aria2);
+    console.log(`saved   ${aria2} from ${systemAria2} (${(statSync(aria2).size / 1048576).toFixed(1)} MB)`);
+  } else {
+    console.warn('warn    aria2c not found on macOS PATH; skipping bundled aria2c (install via brew install aria2)');
+  }
 } else {
   const work = mkdtempSync(join(tmpdir(), 'grabbit-aria2-'));
   try {
     const archSlug = targetArch === 'arm64' ? 'aarch64' : 'x86_64';
-    const url =
-      targetPlatform === 'darwin'
-        ? `https://github.com/abcfy2/aria2-static-build/releases/latest/download/aria2-${archSlug}-macos-static.zip`
-        : `https://github.com/abcfy2/aria2-static-build/releases/latest/download/aria2-${archSlug}-linux-musl_static.zip`;
+    const url = `https://github.com/abcfy2/aria2-static-build/releases/latest/download/aria2-${archSlug}-linux-musl_static.zip`;
     const zipPath = join(work, 'aria2.zip');
     await fetchToFile(url, zipPath);
     extractArchive(zipPath, work);

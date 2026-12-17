@@ -40,16 +40,19 @@ jobs:
           - os: windows-latest
             platform: win32
             arch: x64
+            builder_flags: --win --x64
             label: Windows x64
             artifact_name: desktop-artifacts-win
           - os: macos-latest
             platform: darwin
             arch: arm64
+            builder_flags: --mac --arm64
             label: macOS arm64
             artifact_name: desktop-artifacts-mac
           - os: ubuntu-latest
             platform: linux
             arch: x64
+            builder_flags: --linux --x64
             label: Linux x64
             artifact_name: desktop-artifacts-linux
     runs-on: ${{ matrix.os }}
@@ -77,6 +80,10 @@ jobs:
 
       - name: Run tests
         run: pnpm test
+
+      - name: Install aria2 on macOS
+        if: matrix.platform == 'darwin'
+        run: brew install aria2
 
       - name: Generate Desktop assets & binaries
         run: |
@@ -126,7 +133,9 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-        run: pnpm --filter grabbit-desktop dist
+        run: |
+          pnpm --filter grabbit-desktop build
+          pnpm --filter grabbit-desktop exec electron-builder ${{ matrix.builder_flags }} --publish never
 
       - name: Upload Desktop Artifacts
         uses: actions/upload-artifact@v7

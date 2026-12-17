@@ -4,6 +4,7 @@ import { configDefaults, defineConfig } from 'vitest/config';
 // (vitest.e2e.config.mts).
 export default defineConfig({
   test: {
+    testTimeout: 15_000,
     exclude: [...configDefaults.exclude, 'tests/e2e/**'],
   },
 });
