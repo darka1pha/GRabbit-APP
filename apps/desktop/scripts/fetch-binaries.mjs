@@ -288,7 +288,7 @@ if (!force && existsSync(aria2)) {
   }
   console.log(`saved   ${aria2} (${(statSync(aria2).size / 1048576).toFixed(1)} MB)`);
 } else if (targetPlatform === 'darwin') {
-  let systemAria2 = '';
+  let systemAria2;
   try {
     systemAria2 = execFileSync('which', ['aria2c'], { encoding: 'utf8' }).trim();
   } catch {
