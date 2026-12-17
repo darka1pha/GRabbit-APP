@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+PackageIdentifier: DarkAlpha.GRabbit
+PackageVersion: 1.5.1
+PackageLocale: en-US
+Publisher: DarkAlpha
+PublisherUrl: https://github.com/darka1pha
+PublisherSupportUrl: https://github.com/darka1pha/GRabbit-APP/issues
+Author: DarkAlpha
+PackageName: GRabbit
+PackageUrl: https://grabbit.darkalpha.ir
+License: MIT
+LicenseUrl: https://github.com/darka1pha/GRabbit-APP/blob/main/LICENSE
+ShortDescription: Fast, minimal download manager and media grabber for 1,000+ sites, BitTorrent, and Shazam song recognition.
+Description: >-
+  GRabbit is an open-source, cross-platform download manager and media grabber powered by aria2,
+  yt-dlp, and FFmpeg. Download multi-connection files, torrents, YouTube/Spotify/Instagram media,
+  and identify songs in a clean, minimal interface.
+Moniker: grabbit
+Tags:
+  - download-manager
+  - downloader
+  - media
+  - yt-dlp
+  - aria2
+  - torrent
+  - video
+  - audio
+ReleaseNotesUrl: https://github.com/darka1pha/GRabbit-APP/releases/tag/v1.5.1
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

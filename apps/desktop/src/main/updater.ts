@@ -10,6 +10,80 @@ import type { AppSettings, UpdateStatusInfo } from '../shared/types';
 import { logger } from './logger';
 
 const GITHUB_LATEST_RELEASE_URL = 'https://api.github.com/repos/darka1pha/GRabbit-APP/releases/latest';
+const GITHUB_RELEASE_TAG_BASE = 'https://github.com/darka1pha/GRabbit-APP/releases/tag';
+
+function buildReleaseUrl(version?: string): string | undefined {
+  if (!version) return undefined;
+  const clean = version.replace(/^v/i, '');
+  return `${GITHUB_RELEASE_TAG_BASE}/v${clean}`;
+}
+
+export function normalizeReleaseNotes(
+  notes: UpdateInfo['releaseNotes'] | string | null | undefined
+): string | undefined {
+  if (!notes) return undefined;
+  let raw: string;
+  if (typeof notes === 'string') {
+    raw = notes;
+  } else if (Array.isArray(notes)) {
+    raw = notes
+      .map((entry) => {
+        const heading = entry.version ? `### v${String(entry.version).replace(/^v/i, '')}\n` : '';
+        return `${heading}${entry.note ?? ''}`.trim();
+      })
+      .filter(Boolean)
+      .join('\n\n');
+  } else {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  // electron-updater sometimes passes HTML rendered from GitHub Releases; convert to readable plain/markdown lines.
+  if (/<[a-z][\s\S]*>/i.test(trimmed)) {
+    return trimmed
+      .replace(/<\s*br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|h[1-6]|li|ul|ol)>/gi, '\n')
+      .replace(/<li[^>]*>/gi, '- ')
+      .replace(/<h[1-6][^>]*>/gi, '### ')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+  return trimmed;
+}
+
+export function selectPlatformAsset(
+  assets: Array<{ name?: string; browser_download_url?: string }>,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch
+): { name?: string; browser_download_url?: string } | undefined {
+  const byName = (pred: (lower: string) => boolean) =>
+    assets.find((a) => typeof a.name === 'string' && pred(a.name.toLowerCase()));
+
+  if (platform === 'win32') {
+    return (
+      byName((n) => n.endsWith('.exe') && n.includes('setup') && !n.includes('portable')) ||
+      byName((n) => n.endsWith('.exe') && !n.includes('portable')) ||
+      byName((n) => n.endsWith('.exe'))
+    );
+  }
+  if (platform === 'darwin') {
+    const preferredArch = arch === 'arm64' ? 'arm64' : 'x64';
+    return (
+      byName((n) => n.endsWith('.dmg') && n.includes(preferredArch)) ||
+      byName((n) => n.endsWith('.dmg'))
+    );
+  }
+  return (
+    byName((n) => n.endsWith('.appimage')) ||
+    byName((n) => n.endsWith('.deb'))
+  );
+}
 
 export interface AutoUpdaterDeps {
   getSettings: () => AppSettings;
@@ -56,7 +130,8 @@ export class AutoUpdaterService {
         state: 'available',
         version: info.version,
         releaseDate: typeof info.releaseDate === 'string' ? info.releaseDate : undefined,
-        releaseNotes: typeof info.releaseNotes === 'string' ? info.releaseNotes : undefined,
+        releaseNotes: normalizeReleaseNotes(info.releaseNotes),
+        releaseUrl: buildReleaseUrl(info.version),
       });
 
       if (this.autoInstallRequested || this.deps.getSettings().updates.autoDownload) {
@@ -85,7 +160,8 @@ export class AutoUpdaterService {
       this.updateStatus({
         state: 'downloaded',
         version: info.version,
-        releaseNotes: typeof info.releaseNotes === 'string' ? info.releaseNotes : undefined,
+        releaseNotes: normalizeReleaseNotes(info.releaseNotes) ?? this.status.releaseNotes,
+        releaseUrl: buildReleaseUrl(info.version) ?? this.status.releaseUrl,
       });
 
       if (this.autoInstallRequested) {
@@ -155,6 +231,7 @@ export class AutoUpdaterService {
 
       const data = (await res.json()) as {
         tag_name?: string;
+        html_url?: string;
         published_at?: string;
         body?: string;
         assets?: Array<{ name?: string; browser_download_url?: string }>;
@@ -168,32 +245,27 @@ export class AutoUpdaterService {
         this.updateStatus({
           state: 'not-available',
           version: currentVersion,
+          releaseDate: data.published_at,
+          releaseNotes: normalizeReleaseNotes(data.body),
+          releaseUrl: data.html_url || buildReleaseUrl(latestVersion),
         });
         return this.status;
       }
 
       const assets = Array.isArray(data.assets) ? data.assets : [];
-      const exeAsset =
-        assets.find((a) => {
-          const n = typeof a.name === 'string' ? a.name.toLowerCase() : '';
-          return n.endsWith('.exe') && n.includes('setup') && !n.includes('portable');
-        }) ||
-        assets.find((a) => {
-          const n = typeof a.name === 'string' ? a.name.toLowerCase() : '';
-          return n.endsWith('.exe') && !n.includes('portable');
-        }) ||
-        assets.find((a) => typeof a.name === 'string' && a.name.toLowerCase().endsWith('.exe'));
+      const installerAsset = selectPlatformAsset(assets);
       const checksumAsset = assets.find((a) => a.name === 'SHA256SUMS.txt');
 
-      this.fallbackDownloadUrl = exeAsset?.browser_download_url || null;
-      this.fallbackAssetName = exeAsset?.name || null;
+      this.fallbackDownloadUrl = installerAsset?.browser_download_url || null;
+      this.fallbackAssetName = installerAsset?.name || null;
       this.fallbackChecksumsUrl = checksumAsset?.browser_download_url || null;
 
       this.updateStatus({
         state: 'available',
         version: latestVersion,
         releaseDate: data.published_at,
-        releaseNotes: data.body,
+        releaseNotes: normalizeReleaseNotes(data.body),
+        releaseUrl: data.html_url || buildReleaseUrl(latestVersion),
       });
 
       if (autoInstall || this.deps.getSettings().updates.autoDownload) {

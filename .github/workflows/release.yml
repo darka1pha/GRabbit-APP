@@ -302,8 +302,14 @@ jobs:
           cp release-assets/desktop-win/latest.yml release-files/
           cp release-assets/desktop-win/*.blockmap release-files/
           cp release-assets/desktop-mac/*.dmg release-files/
+          if compgen -G "release-assets/desktop-mac/latest-mac*.yml" >/dev/null; then
+            cp release-assets/desktop-mac/latest-mac*.yml release-files/
+          fi
           cp release-assets/desktop-linux/*.AppImage release-files/
           cp release-assets/desktop-linux/*.deb release-files/
+          if compgen -G "release-assets/desktop-linux/latest-linux*.yml" >/dev/null; then
+            cp release-assets/desktop-linux/latest-linux*.yml release-files/
+          fi
           cp release-assets/mobile/*.apk release-files/
 
           cd release-files
@@ -312,6 +318,23 @@ jobs:
           sha256sum --check --quiet SHA256SUMS.txt
           echo "Generated SHA256 checksums:"
           cat SHA256SUMS.txt
+
+      - name: Generate winget & Homebrew Cask Manifests
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          node scripts/generate-manifests.mjs \
+            --version "$VERSION" \
+            --checksums release-files/SHA256SUMS.txt \
+            --out release-manifests
+          tar -czf "release-files/GRabbit-${VERSION}-packaging-manifests.tar.gz" -C release-manifests .
+
+      - name: Upload Package Manager Manifests
+        uses: actions/upload-artifact@v7
+        with:
+          name: packaging-manifests
+          path: release-manifests/**
+          if-no-files-found: error
 
       - name: Determine Release Tag
         id: get_tag

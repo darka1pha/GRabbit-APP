@@ -26,8 +26,21 @@ All official builds are compiled automatically via GitHub Actions and published 
 | :--- | :--- | :--- | :--- |
 | **Windows Installer** *(Recommended)* | Full NSIS Setup (`.exe`) | Windows 10 / 11 (64-bit) | [**Download `GRabbit-Setup-1.5.1.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-Setup-1.5.1.exe) |
 | **Windows Portable** | Zero-Install Standalone (`.exe`) | Windows 10 / 11 (64-bit) | [**Download `GRabbit-1.5.1-portable.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-1.5.1-portable.exe) |
+| **macOS (Apple Silicon / Intel)** | Universal DMG (`.dmg`) | macOS 12+ | [**Apple Silicon**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-1.5.1-arm64.dmg) · [**Intel**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-1.5.1-x64.dmg) |
+| **Linux (x64)** | AppImage / Debian (`.AppImage`, `.deb`) | Ubuntu / Debian / Arch / Fedora | [**AppImage**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-1.5.1-x86_64.AppImage) · [**`.deb`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-1.5.1-amd64.deb) |
 | **Android Mobile App** | Universal APK (`.apk`) | Android 8.0+ | [**Download `GRabbit-v1.5.1.apk`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-v1.5.1.apk) |
 | **Checksums** | SHA-256 Hashes (`.txt`) | All Platforms | [**View `SHA256SUMS.txt`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/SHA256SUMS.txt) |
+
+### Package Managers (`winget` & Homebrew)
+Ready-to-use manifests are generated automatically with every release under [`packaging/`](packaging/README.md):
+```powershell
+# Windows (winget manifest: DarkAlpha.GRabbit)
+winget validate --manifest packaging/winget/manifests/d/DarkAlpha/GRabbit/1.5.1
+```
+```bash
+# macOS (Homebrew Cask)
+brew install --cask packaging/homebrew/Casks/grabbit.rb
+```
 
 > 📦 Browse all versions and release notes at **[github.com/darka1pha/GRabbit-APP/releases](https://github.com/darka1pha/GRabbit-APP/releases)**.
 

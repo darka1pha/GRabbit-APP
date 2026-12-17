@@ -5,6 +5,7 @@ import { errorText, useI18n, type MessageKey } from '../i18n';
 import { api, useApp } from '../state';
 import { DayPicker, Switch } from '../components/ui';
 import { QRCodeModal } from '../components/QRCodeModal';
+import { UpdateDialog } from '../components/UpdateDialog';
 import { playCompletionChime } from '../utils/sound';
 import { formatScheduleCountdown, getScheduleWindowState, type ScheduleLike } from '../utils/schedule';
 
@@ -193,6 +194,7 @@ export function SettingsView({
   const [capturingSite, setCapturingSite] = useState<CookieCaptureSite | null>(null);
   const [clearingCookies, setClearingCookies] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusInfo | null>(null);
+  const [showReleaseNotes, setShowReleaseNotes] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [newRuleDomain, setNewRuleDomain] = useState('');
   const [newRuleConns, setNewRuleConns] = useState('4');
@@ -1073,6 +1075,19 @@ export function SettingsView({
               </span>
             ) : null}
 
+            {updateStatus &&
+              (updateStatus.releaseNotes ||
+                updateStatus.state === 'available' ||
+                updateStatus.state === 'downloaded') && (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => setShowReleaseNotes(true)}
+                >
+                  <FileText size={14} /> {t('set.whatsNew')}
+                </button>
+              )}
+
             {updateStatus?.state === 'downloaded' ? (
               <button className="btn primary" onClick={() => void api.updater.install()}>
                 <RotateCw size={14} /> {t('set.restartAndInstall')}
@@ -1139,6 +1154,13 @@ export function SettingsView({
             title={t('mobile.scanQr')}
             subtitle={t('mobile.qrInstruction')}
             onClose={() => setShowQrModal(false)}
+          />
+        )}
+        {showReleaseNotes && updateStatus && (
+          <UpdateDialog
+            status={updateStatus}
+            currentVersion={tools?.appVersion}
+            onClose={() => setShowReleaseNotes(false)}
           />
         )}
       </div>

@@ -584,6 +584,7 @@ export interface UpdateStatusInfo {
   version?: string;
   releaseDate?: string;
   releaseNotes?: string;
+  releaseUrl?: string;
   progressPercent?: number;
   error?: string;
 }

@@ -29,6 +29,7 @@ import { DownloadsView } from './views/DownloadsView';
 // Views and modals that are not on screen at launch load when first opened
 const AddDownloadDialog = lazy(() => import('./components/AddDownloadDialog').then((m) => ({ default: m.AddDownloadDialog })));
 const AddTorrentDialog = lazy(() => import('./components/AddTorrentDialog').then((m) => ({ default: m.AddTorrentDialog })));
+const UpdateDialog = lazy(() => import('./components/UpdateDialog').then((m) => ({ default: m.UpdateDialog })));
 const RecognizeView = lazy(() => import('./views/RecognizeView').then((m) => ({ default: m.RecognizeView })));
 const SettingsView = lazy(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })));
 import iconUrl from './assets/icon.png';
@@ -90,6 +91,7 @@ function Shell() {
   const [grabInput, setGrabInput] = useState<string | null>(null);
   const [clipboardLink, setClipboardLink] = useState<ClipboardLink | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusInfo | null>(null);
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [draggingOverWindow, setDraggingOverWindow] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [miniMode, setMiniMode] = useState(false);
@@ -287,17 +289,8 @@ function Shell() {
               updateStatus?.state === 'downloaded') && (
               <button
                 className="quick-pill btn ghost accent-pill"
-                disabled={updateStatus?.state === 'downloading'}
-                onClick={async () => {
-                  if (updateStatus?.state === 'downloaded') {
-                    await api.updater.install();
-                    return;
-                  }
-                  if (updateStatus?.state === 'available') {
-                    await api.updater.download();
-                  }
-                }}
-                title={t('app.update')}
+                onClick={() => setUpdateDialogOpen(true)}
+                title={t('set.whatsNew')}
               >
                 {updateStatus?.state === 'downloading' ? (
                   <LoaderCircle size={13} className="spin" />
@@ -309,6 +302,8 @@ function Shell() {
                     ? `${updateStatus.progressPercent ?? 0}%`
                     : updateStatus?.state === 'downloaded'
                     ? t('set.restartAndInstall')
+                    : updateStatus?.version
+                    ? `v${updateStatus.version.replace(/^v/i, '')}`
                     : t('app.update')}
                 </span>
               </button>
@@ -468,6 +463,12 @@ function Shell() {
         onOpenAdd={(mode) => setAddDialog({ mode })}
         onSelectDownload={(d) => showDownload(d.id)}
       />
+
+      {updateDialogOpen && updateStatus && (
+        <Suspense fallback={null}>
+          <UpdateDialog status={updateStatus} onClose={() => setUpdateDialogOpen(false)} />
+        </Suspense>
+      )}
 
       {settings && settings.onboarded === false && (
         <OnboardingModal onClose={() => void updateSettings({ onboarded: true })} />
