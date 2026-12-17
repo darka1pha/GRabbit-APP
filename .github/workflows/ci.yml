@@ -123,7 +123,7 @@ jobs:
         run: grep -q "GRABBIT_UPLOAD_STORE_FILE" apps/mobile/android/app/build.gradle
 
       - name: Set up Java (for the native module compile check)
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '17'
