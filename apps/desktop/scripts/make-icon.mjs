@@ -1,6 +1,6 @@
 // Renders the GRabbit icon (sleek squircle tile, sculpted rabbit silhouette + tapered ears, high-speed download arrow) to PNG & ICO without dependencies.
 // Usage: node scripts/make-icon.mjs
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
@@ -235,28 +235,47 @@ export function renderIcon(size, isForeground = false) {
 }
 
 const forceRegenerate = process.argv.includes('--force');
+const brandMaster512 = join(root, '..', '..', 'docs', 'icon.png');
+const brandRes256 = join(root, 'resources', 'icon.png');
+const brandAsset64 = join(root, 'src', 'renderer', 'src', 'assets', 'icon.png');
 
 const outputs = [
-  [join(root, 'build', 'icon.png'), 512],
-  [join(root, 'resources', 'icon.png'), 256],
-  [join(root, 'src', 'renderer', 'src', 'assets', 'icon.png'), 64],
+  [join(root, 'build', 'icon.png'), 512, brandMaster512],
+  [brandRes256, 256, null],
+  [brandAsset64, 64, null],
 ];
-for (const [path, size] of outputs) {
+for (const [path, size, masterSrc] of outputs) {
   if (!forceRegenerate && existsSync(path)) {
     console.log(`kept existing brand asset ${path}`);
     continue;
   }
   mkdirSync(dirname(path), { recursive: true });
+  if (!forceRegenerate && masterSrc && existsSync(masterSrc)) {
+    copyFileSync(masterSrc, path);
+    console.log(`copied brand asset ${masterSrc} -> ${path}`);
+    continue;
+  }
   writeFileSync(path, renderIcon(size));
   console.log(`wrote ${path} (${size}x${size})`);
 }
 
-// Also write multi-size Windows .ico for Electron Builder (if missing or --force)
+// Also write multi-size Windows .ico for Electron Builder (preferring committed brand PNGs)
 const icoSizes = [256, 64, 48, 32, 16];
 const icoPath = join(root, 'build', 'icon.ico');
 if (!forceRegenerate && existsSync(icoPath)) {
   console.log(`kept existing brand asset ${icoPath}`);
+} else if (!forceRegenerate && existsSync(brandRes256) && existsSync(brandAsset64)) {
+  mkdirSync(dirname(icoPath), { recursive: true });
+  writeFileSync(
+    icoPath,
+    encodeIco([
+      { size: 256, png: readFileSync(brandRes256) },
+      { size: 64, png: readFileSync(brandAsset64) },
+    ])
+  );
+  console.log(`wrote brand ${icoPath} (256, 64px)`);
 } else {
+  mkdirSync(dirname(icoPath), { recursive: true });
   writeFileSync(
     icoPath,
     encodeIco(icoSizes.map((size) => ({ size, png: renderIcon(size) })))
