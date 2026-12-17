@@ -1,10 +1,14 @@
 import { BotContext } from '../context.js';
 import { extractUrlAndTimeRange } from '@grabbit/core';
-import { extractUrlFromText } from '../../platforms/url-parser.js';
+import { extractAllUrlsFromText, extractUrlFromText } from '../../platforms/url-parser.js';
 import { PlatformRouter } from '../../platforms/platform-router.js';
 import { formatDuration } from '../../i18n/locale-resolver.js';
 import { previewCache } from './preview-cache.js';
-import { createFormatSelectionKeyboard, createJobProgressKeyboard } from '../keyboards/index.js';
+import {
+  createBatchDownloadKeyboard,
+  createFormatSelectionKeyboard,
+  createJobProgressKeyboard,
+} from '../keyboards/index.js';
 import { randomBytes } from 'node:crypto';
 import { InlineKeyboard } from 'grammy';
 import { escapeHtml, formatPlatformName, renderStatusCard } from '../formatting.js';
@@ -222,6 +226,20 @@ export async function processMediaUrl(
       },
       timeRange
     );
+    const thumb = firstItem.thumbnailUrl || metadata.thumbnailUrl;
+    if (thumb && typeof ctx.replyWithPhoto === 'function' && text.length <= 1000) {
+      try {
+        await ctx.replyWithPhoto(thumb, {
+          caption: text,
+          parse_mode: 'HTML',
+          reply_markup: keyboard,
+        });
+        await ctx.api.deleteMessage(ctx.chat!.id, waitMsg.message_id).catch(() => {});
+        return;
+      } catch {
+        // Fall back to editing the text status message if Telegram rejects the remote thumbnail
+      }
+    }
     await ctx.api.editMessageText(ctx.chat!.id, waitMsg.message_id, text, {
       parse_mode: 'HTML',
       reply_markup: keyboard,
@@ -245,6 +263,36 @@ export function createUrlHandler(
     const botUsername = ctx.me?.username;
     const mentionPattern = botUsername ? new RegExp(`^@${botUsername}\\b\\s*`, 'i') : null;
     const mentionsBot = mentionPattern ? mentionPattern.test(text) : false;
+
+    const batchUrls = extractAllUrlsFromText(text, 5);
+    if (batchUrls.length >= 2) {
+      const batchKey = randomBytes(6).toString('hex');
+      previewCache.set(batchKey, {
+        url: batchUrls[0],
+        platform: 'youtube',
+        metadata: {
+          platform: 'youtube',
+          url: batchUrls[0],
+          title: `Batch (${batchUrls.length})`,
+          isAuthorized: true,
+          items: [],
+        },
+        ownerId: ctx.from?.id,
+        batchUrls,
+      });
+      const header =
+        ctx.locale === 'fa'
+          ? `📦 <b>${batchUrls.length} لینک شناسایی شد</b>\nفرمت دانلود همه لینک‌ها را انتخاب کنید:`
+          : `📦 <b>${batchUrls.length} links detected</b>\nChoose a format to download all of them:`;
+      const list = batchUrls
+        .map((u, idx) => `${idx + 1}. <code>${escapeHtml(u.length > 64 ? `${u.slice(0, 61)}…` : u)}</code>`)
+        .join('\n');
+      await ctx.reply(`${header}\n\n${list}`, {
+        parse_mode: 'HTML',
+        reply_markup: createBatchDownloadKeyboard(ctx.locale, batchKey),
+      });
+      return;
+    }
 
     const { url: extractedWithRange, timeRange } = extractUrlAndTimeRange(text);
     const extracted = extractedWithRange ?? extractUrlFromText(text);

@@ -30,7 +30,7 @@ import {
   renderStatusCard,
   adminHintKeyForError,
 } from '../../bot/formatting.js';
-import { createJobProgressKeyboard } from '../../bot/keyboards/index.js';
+import { createJobProgressKeyboard, createRetryJobKeyboard } from '../../bot/keyboards/index.js';
 import { DownloadProgress } from '../../core/types/platform.js';
 import { jobMetrics } from '../../observability/health-server.js';
 
@@ -47,6 +47,7 @@ export class MediaProcessingWorker {
     return false;
   }
 
+  private bot: Bot;
   private worker: Worker<MediaJobPayload> | null = null;
   private jobRepo: JobRepository;
   private mediaCacheRepo?: MediaCacheRepository;
@@ -66,6 +67,7 @@ export class MediaProcessingWorker {
     ffmpeg?: FFmpegRunner;
     deliveryService?: DeliveryService;
   }) {
+    this.bot = options.bot;
     this.jobRepo = options.jobRepo || new JobRepository();
     this.mediaCacheRepo =
       options.mediaCacheRepo ||
@@ -186,10 +188,14 @@ export class MediaProcessingWorker {
               durationSeconds: cached.durationSeconds,
             });
 
-            await this.updateStatusCard(
-              payload,
-              escapeHtml(translate(payload.locale, 'download-completed-instant'))
-            );
+            if (payload.chatId < 0 && payload.statusMessageId) {
+              await this.bot.api.deleteMessage(payload.chatId, payload.statusMessageId).catch(() => {});
+            } else {
+              await this.updateStatusCard(
+                payload,
+                `⚡ ${escapeHtml(translate(payload.locale, 'download-completed-instant'))}`
+              );
+            }
             return;
           }
         } catch (cacheErr) {
@@ -238,8 +244,8 @@ export class MediaProcessingWorker {
         const timeDiff = now - lastEditTime;
         const percentDiff = Math.abs(prog.percent - lastReportedPercent);
 
-        // Throttle updates: edit message at most once every 1.5 seconds, or on >= 5% jump, or at 100%
-        if (timeDiff < 1500 && prog.percent < 100 && percentDiff < 5) {
+        // Flood-wait safe throttle: at most once every 2.5 seconds (and >= 10% jump unless 100%)
+        if (prog.percent < 100 && (timeDiff < 2500 || percentDiff < 10)) {
           return;
         }
 
@@ -438,12 +444,16 @@ export class MediaProcessingWorker {
         durationSeconds: resolvedDuration ? Math.round(resolvedDuration) : undefined,
       });
 
-      await this.updateStatusCard(
-        payload,
-        escapeHtml(
-          translate(payload.locale, 'download-completed', { size: formatFileSize(stats.size) })
-        )
-      );
+      if (payload.chatId < 0 && payload.statusMessageId) {
+        await this.bot.api.deleteMessage(payload.chatId, payload.statusMessageId).catch(() => {});
+      } else {
+        await this.updateStatusCard(
+          payload,
+          escapeHtml(
+            translate(payload.locale, 'download-completed', { size: formatFileSize(stats.size) })
+          )
+        );
+      }
 
       logger.info({ jobId: payload.jobId }, 'Job completed and delivered successfully');
     } catch (rawErr) {
@@ -492,9 +502,13 @@ export class MediaProcessingWorker {
         const errorLines = [translate(payload.locale, i18nKey, i18nParams)];
         if (hintKey) errorLines.push(translate(payload.locale, hintKey));
 
+        const retryKeyboard = !isNonRetryable
+          ? createRetryJobKeyboard(payload.locale, payload.jobId)
+          : undefined;
         const shownOnCard = await this.updateStatusCard(
           payload,
-          escapeHtml(errorLines.join('\n\n'))
+          escapeHtml(errorLines.join('\n\n')),
+          retryKeyboard
         );
         if (!shownOnCard) {
           await this.delivery.sendErrorMessage(payload.chatId, payload.locale, i18nKey, i18nParams);

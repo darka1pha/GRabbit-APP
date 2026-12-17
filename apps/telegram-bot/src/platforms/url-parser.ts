@@ -11,6 +11,21 @@ export interface ParsedPlatformUrl {
 // Shared with the desktop and mobile apps
 export { extractUrlFromText } from '@grabbit/core';
 
+/** Extracts up to `maxUrls` distinct http(s) URLs from a message (for multi-link batch downloads). */
+export function extractAllUrlsFromText(text: string, maxUrls = 5): string[] {
+  const matches = text.match(/https?:\/\/[^\s<>()]+/gi) ?? [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of matches) {
+    const cleaned = raw.replace(/[),.;!?]+$/, '');
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+    if (out.length >= maxUrls) break;
+  }
+  return out;
+}
+
 export function parsePlatformUrl(inputUrl: string): ParsedPlatformUrl {
   let parsed: URL;
   try {

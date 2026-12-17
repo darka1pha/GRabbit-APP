@@ -28,7 +28,7 @@ import {
 import { createUrlHandler, createDownloadCommandHandler } from './handlers/url-handler.js';
 import { createCallbackHandler } from './handlers/callback-handler.js';
 import { createInlineQueryHandler } from './handlers/inline-handler.js';
-import { createMusicRecognitionHandler } from './handlers/recognition-handler.js';
+import { createIncomingMediaMenuHandler } from './handlers/media-tools-handler.js';
 import { YtDlpRunner } from '../services/downloads/ytdlp-runner.js';
 import { MusicRecognizer } from '../services/recognition/music-recognizer.js';
 
@@ -96,15 +96,16 @@ export function createBot(options: CreateBotOptions = {}): Bot<BotContext> {
   bot.on('inline_query', createInlineQueryHandler(mediaCacheRepo, ytdlpRunner));
 
   // Callbacks
-  bot.on('callback_query:data', createCallbackHandler(userRepo, jobRepo, mediaCacheRepo));
-
-  // Music Recognition for incoming audio, voice notes, video notes, and videos
-  const recognitionHandler = createMusicRecognitionHandler(
-    musicRecognizer,
-    ytdlpRunner,
-    router,
-    jobRepo
+  bot.on(
+    'callback_query:data',
+    createCallbackHandler(userRepo, jobRepo, mediaCacheRepo, {
+      recognizer: musicRecognizer,
+      ytdlp: ytdlpRunner,
+    })
   );
+
+  // Interactive Conversion & Song Recognition Menu for incoming voice, audio, video notes, and videos
+  const mediaMenuHandler = createIncomingMediaMenuHandler(router, jobRepo);
   bot.on(
     [
       'message:voice',
@@ -112,12 +113,12 @@ export function createBot(options: CreateBotOptions = {}): Bot<BotContext> {
       'message:audio',
       'message:video',
     ],
-    recognitionHandler
+    mediaMenuHandler
   );
 
-  // Admin document upload (e.g. cookies.txt) + audio/video document recognition fallback
+  // Admin document upload (e.g. cookies.txt) + audio/video document conversion/recognition menu
   const adminInterceptor = createAdminBroadcastMiddleware(userRepo);
-  bot.on('message:document', adminInterceptor, recognitionHandler);
+  bot.on('message:document', adminInterceptor, mediaMenuHandler);
 
   // Admin broadcast / channel / cookies setup interceptor (runs before URL & plain-text search handler)
   bot.on(

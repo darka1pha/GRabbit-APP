@@ -43,6 +43,7 @@ All official builds are compiled automatically via GitHub Actions and published 
 | **🔐 Built-In Sign-In & Media Preview** | Sign in directly inside GRabbit Desktop to capture cookies for age-restricted/private content (no Chrome/Edge needed), pick specific subtitle languages, and preview completed downloads in the built-in player. |
 | **📱 Standalone Android App** | Runs `yt-dlp`, `FFmpeg` and Shazam fingerprinting on the phone itself, so it needs no PC. Share links from YouTube, Instagram, or TikTok via the **Android Share Sheet → GRabbit**, pick any quality up to 4K, play media offline, save to Gallery, or optionally forward downloads to your Desktop over Wi-Fi. |
 | **🗂️ Smart Queues & Night Scheduler** | Organize tasks into custom queues, auto-sort into category subfolders, schedule start/stop hours, verify MD5/SHA-256 checksums, and trigger post-queue Sleep/Shutdown actions. |
+| **🤖 Interactive Telegram Bot & Converter** | Grab social links (including multi-link batches), 1-tap retry, thumbnail previews, multi-window Shazam song ID, plus instant **Voice ↔ MP3**, **Video → MP3 / Voice / Video Note / GIF / Compress / Mute** conversion right inside Telegram. |
 
 ---
 
@@ -50,8 +51,8 @@ All official builds are compiled automatically via GitHub Actions and published 
 
 ### 1. Windows Desktop App
 1. Download and run [**`GRabbit-Setup-1.4.0.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-Setup-1.4.0.exe) (or launch [**`GRabbit-1.4.0-portable.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-1.4.0-portable.exe)). Both `yt-dlp` and `FFmpeg` are bundled inside automatically.
-2. **Direct File Downloads:** Open **Downloads → + Add** and paste any direct file link (`.iso`, `.zip`, `.rar`, `.exe`, `.mp4`).
-3. **Social Video & Audio:** Open **Grab Media**, paste a YouTube, Instagram, TikTok, Spotify, or SoundCloud URL, and select your desired resolution or MP3/M4A audio format.
+2. **Unified Omnibar:** Paste any direct file link (`.iso`, `.zip`, `.mp4`), magnet link, or YouTube/Instagram/TikTok/Spotify/SoundCloud URL right into the top Omnibar—or use **+ Add** / **Batch** for multi-URL lists and URL patterns.
+3. **Slide-Over Inspector & 1-Click Speed Limit:** Click any download to open the slide-over inspector drawer (live speed sparkline, segments, checksums), and toggle global speed limits from the bottom status strip.
 4. **Global Quick Grab Shortcut:** Press `Ctrl + Alt + G` anywhere in Windows to open the floating Quick Grab bar without leaving your current window.
 
 ### 2. Android Mobile App (`.apk`)

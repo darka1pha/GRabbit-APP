@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { BotContext } from '../context.js';
 import { SupportedLocale, MediaFormat, MEDIA_FORMATS } from '../../config/constants.js';
 import { UserRepository } from '../../database/repositories/user-repository.js';
@@ -29,6 +30,11 @@ import {
   getStandardYouTubeMediaOptions,
   isValidSubtitleLang,
 } from '../../platforms/youtube/youtube-adapter.js';
+import { parsePlatformUrl } from '../../platforms/url-parser.js';
+import { assertSafePublicUrl } from '../../security/ssrf.js';
+import { handleMediaConversionCallback, MediaToolAction } from './media-tools-handler.js';
+import { MusicRecognizer } from '../../services/recognition/music-recognizer.js';
+import { YtDlpRunner } from '../../services/downloads/ytdlp-runner.js';
 
 const VALID_MEDIA_FORMATS = new Set<string>(Object.values(MEDIA_FORMATS));
 
@@ -82,7 +88,9 @@ async function safeEdit(ctx: BotContext, text: string, options?: EditOptions): P
 /** Preview-cache key referenced by a menu button, if any (for the ownership check). */
 function menuKeyFromCallback(data: string): string | undefined {
   const parts = data.split(':');
-  if (data.startsWith('dl:') || data.startsWith('sp:')) return parts[1];
+  if (data.startsWith('dl:') || data.startsWith('sp:') || data.startsWith('batch:') || data.startsWith('conv:')) {
+    return parts[1];
+  }
   if (data.startsWith('srch:') || data.startsWith('col:') || data.startsWith('cancel:preview:')) {
     return parts[2];
   }
@@ -105,6 +113,8 @@ async function ensureCallbackOwner(
     ownerId = (await previewCache.getAsync(menuKey))?.ownerId;
   } else if (data.startsWith('cancel:job:') || data.startsWith('cancel:list:')) {
     ownerId = (await jobRepo.getJob(data.split(':')[2]))?.userId;
+  } else if (data.startsWith('retry:')) {
+    ownerId = (await jobRepo.getJob(data.split(':')[1]))?.userId;
   }
 
   if (ownerId !== undefined && ownerId !== ctx.from!.id) {
@@ -119,7 +129,8 @@ async function ensureCallbackOwner(
 export function createCallbackHandler(
   userRepo: UserRepository,
   jobRepo: JobRepository,
-  mediaCacheRepo?: MediaCacheRepository
+  mediaCacheRepo?: MediaCacheRepository,
+  mediaDeps?: { recognizer?: MusicRecognizer; ytdlp?: YtDlpRunner }
 ) {
   const cacheRepo = mediaCacheRepo || new MediaCacheRepository();
 
@@ -487,6 +498,117 @@ export function createCallbackHandler(
         statusMessageId: statusMsg.message_id,
         isVip,
       });
+      return;
+    }
+
+    // 3c. Multi-link batch download: batch:<batchKey>:<format>:<qualityId>
+    if (data.startsWith('batch:')) {
+      const parts = data.split(':');
+      const batchKey = parts[1];
+      const format = parts[2] as MediaFormat;
+      const qualityId = parts[3] || 'best';
+      if (!batchKey || !VALID_MEDIA_FORMATS.has(format)) return;
+
+      const cached = await previewCache.getAsync(batchKey);
+      if (!cached?.batchUrls || cached.batchUrls.length === 0) {
+        await safeEdit(ctx, escapeHtml(ctx.t('error-session-expired')), { parse_mode: 'HTML' });
+        return;
+      }
+
+      previewCache.delete(batchKey);
+      const { isVip } = await assertCanStartJob(ctx, jobRepo);
+      let queued = 0;
+
+      for (const rawUrl of cached.batchUrls) {
+        try {
+          await assertSafePublicUrl(rawUrl);
+          const parsed = parsePlatformUrl(rawUrl);
+          const newId = newJobId();
+          const label = parsed.normalizedUrl.length > 48 ? `${parsed.normalizedUrl.slice(0, 45)}…` : parsed.normalizedUrl;
+          const statusMsg = await ctx.reply(
+            renderStatusCard(label, format, escapeHtml(ctx.t('download-queued', { position: queued + 1 }))),
+            {
+              parse_mode: 'HTML',
+              reply_markup: createJobProgressKeyboard(ctx.locale, newId),
+            }
+          );
+          await enqueueDownload(ctx, jobRepo, {
+            id: newId,
+            platform: parsed.platform,
+            url: parsed.normalizedUrl,
+            mediaId: randomBytes(6).toString('hex'),
+            title: label,
+            format,
+            qualityId,
+            statusMessageId: statusMsg.message_id,
+            isVip,
+          });
+          queued++;
+        } catch {
+          // Skip invalid/unsupported URLs in batch while still queueing valid ones
+        }
+      }
+
+      const summary =
+        ctx.locale === 'fa'
+          ? `✅ <b>${queued} دانلود در صف قرار گرفت.</b>`
+          : `✅ <b>Queued ${queued} download(s).</b>`;
+      await safeEdit(ctx, summary, { parse_mode: 'HTML' });
+      return;
+    }
+
+    // 3d. 1-tap Retry on a failed job: retry:<jobId>
+    if (data.startsWith('retry:')) {
+      const jobId = data.replace('retry:', '');
+      const job = await jobRepo.getJob(jobId);
+      if (!job || job.userId !== ctx.from.id) {
+        throw new JobNotFoundError(jobId);
+      }
+
+      const { activeCount, isVip } = await assertCanStartJob(ctx, jobRepo);
+      const newId = newJobId();
+      const statusMsgId = ctx.callbackQuery?.message?.message_id;
+
+      await safeEdit(
+        ctx,
+        renderStatusCard(
+          job.title,
+          job.format,
+          escapeHtml(ctx.t('download-queued', { position: activeCount + 1 }))
+        ),
+        {
+          parse_mode: 'HTML',
+          reply_markup: createJobProgressKeyboard(ctx.locale, newId),
+        }
+      );
+
+      await enqueueDownload(ctx, jobRepo, {
+        id: newId,
+        platform: job.platform,
+        url: job.sourceUrl,
+        mediaId: job.mediaId,
+        title: job.title,
+        format: job.format,
+        qualityId: job.qualityId,
+        statusMessageId: statusMsgId,
+        isVip,
+      });
+      return;
+    }
+
+    // 3e. Incoming media file conversion / song recognition: conv:<mediaKey>:<action>
+    if (data.startsWith('conv:')) {
+      const parts = data.split(':');
+      const mediaKey = parts[1];
+      const action = parts[2] as MediaToolAction;
+      if (
+        !mediaKey ||
+        !['mp3', 'voice', 'videonote', 'mute', 'compress', 'gif', 'recognize'].includes(action)
+      ) {
+        return;
+      }
+
+      await handleMediaConversionCallback(ctx, mediaKey, action, mediaDeps);
       return;
     }
 

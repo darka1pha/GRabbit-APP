@@ -136,6 +136,74 @@ export function createJobProgressKeyboard(
   return new InlineKeyboard().text(cancelLabel, `cancel:job:${jobId}`).danger();
 }
 
+export function createRetryJobKeyboard(
+  locale: SupportedLocale,
+  jobId: string
+): InlineKeyboard {
+  const label = locale === 'fa' ? '🔄 تلاش مجدد' : '🔄 Retry';
+  return new InlineKeyboard().text(label, `retry:${jobId}`).primary();
+}
+
+export function createBatchDownloadKeyboard(
+  locale: SupportedLocale,
+  batchKey: string
+): InlineKeyboard {
+  const cancelLabel = translate(locale, 'btn-cancel');
+  return new InlineKeyboard()
+    .text('🎵 MP3', `batch:${batchKey}:audio:mp3`)
+    .success()
+    .text('🎬 720p', `batch:${batchKey}:video:720p`)
+    .primary()
+    .text('🎬 1080p', `batch:${batchKey}:video:1080p`)
+    .primary()
+    .row()
+    .text(cancelLabel, `cancel:preview:${batchKey}`)
+    .danger();
+}
+
+export function createMediaActionKeyboard(
+  locale: SupportedLocale,
+  mediaKey: string,
+  mediaKind: 'voice' | 'audio' | 'video' | 'video_note'
+): InlineKeyboard {
+  const isFa = locale === 'fa';
+  const kb = new InlineKeyboard();
+
+  if (mediaKind === 'voice') {
+    kb.text(isFa ? '🎵 تبدیل به MP3' : '🎵 Convert to MP3', `conv:${mediaKey}:mp3`)
+      .success()
+      .row();
+  } else if (mediaKind === 'audio') {
+    kb.text(isFa ? '🎙️ تبدیل به ویس' : '🎙️ Convert to Voice', `conv:${mediaKey}:voice`)
+      .primary()
+      .row();
+  } else {
+    kb.text(isFa ? '🎵 استخراج MP3' : '🎵 Extract MP3', `conv:${mediaKey}:mp3`)
+      .success()
+      .text(isFa ? '🎙️ تبدیل به ویس' : '🎙️ Extract Voice', `conv:${mediaKey}:voice`)
+      .primary()
+      .row();
+    if (mediaKind === 'video') {
+      kb.text(isFa ? '⭕ ویدیو مسیج' : '⭕ Video Note', `conv:${mediaKey}:videonote`)
+        .primary()
+        .text(isFa ? '🎞️ تبدیل به GIF' : '🎞️ Make GIF', `conv:${mediaKey}:gif`)
+        .primary()
+        .row()
+        .text(isFa ? '🗜️ فشرده‌سازی' : '🗜️ Compress', `conv:${mediaKey}:compress`)
+        .text(isFa ? '🔇 حذف صدا' : '🔇 Mute Audio', `conv:${mediaKey}:mute`)
+        .row();
+    }
+  }
+
+  kb.text(isFa ? '🎼 تشخیص آهنگ (Shazam)' : '🎼 Recognize Song (Shazam)', `conv:${mediaKey}:recognize`)
+    .primary()
+    .row()
+    .text(translate(locale, 'btn-cancel'), `cancel:preview:${mediaKey}`)
+    .danger();
+
+  return kb;
+}
+
 /**
  * Active-downloads list: one cancel button per job (cancel:list re-renders this list),
  * followed by Refresh and Main menu.

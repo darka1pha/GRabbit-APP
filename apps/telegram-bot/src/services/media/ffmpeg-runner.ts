@@ -63,6 +63,148 @@ export class FFmpegRunner {
   }
 
   /**
+   * Converts any audio or video file into a Telegram-native OGG Opus voice message.
+   */
+  public async convertToVoiceOgg(
+    inputPath: string,
+    outputPath: string,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const args = [
+      '-y',
+      '-i',
+      inputPath,
+      '-vn',
+      '-c:a',
+      'libopus',
+      '-b:a',
+      '64k',
+      '-vbr',
+      'on',
+      '-compression_level',
+      '10',
+      '-application',
+      'voip',
+      outputPath,
+    ];
+
+    logger.debug({ args, inputPath, outputPath }, 'Executing FFmpeg OGG Opus voice conversion');
+    await this.runProcess(args, signal);
+    return outputPath;
+  }
+
+  /**
+   * Converts a video into a square 384x384 MP4 suitable for Telegram circular video notes (max 60s).
+   */
+  public async convertToVideoNote(
+    inputPath: string,
+    outputPath: string,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const args = [
+      '-y',
+      '-i',
+      inputPath,
+      '-t',
+      '60',
+      '-vf',
+      "crop='min(iw,ih)':'min(iw,ih)',scale=384:384",
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '26',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '96k',
+      '-movflags',
+      '+faststart',
+      outputPath,
+    ];
+
+    logger.debug({ args, inputPath, outputPath }, 'Executing FFmpeg circular video note conversion');
+    await this.runProcess(args, signal);
+    return outputPath;
+  }
+
+  /** Strips audio track from a video without re-encoding video. */
+  public async muteVideo(
+    inputPath: string,
+    outputPath: string,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const args = ['-y', '-i', inputPath, '-c:v', 'copy', '-an', '-movflags', '+faststart', outputPath];
+    logger.debug({ args, inputPath, outputPath }, 'Executing FFmpeg mute video');
+    await this.runProcess(args, signal);
+    return outputPath;
+  }
+
+  /** Compresses a video for lighter Telegram sharing (max 720p, H.264 CRF 28, AAC 96k). */
+  public async compressVideo(
+    inputPath: string,
+    outputPath: string,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const args = [
+      '-y',
+      '-i',
+      inputPath,
+      '-vf',
+      "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '28',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '96k',
+      '-movflags',
+      '+faststart',
+      outputPath,
+    ];
+    logger.debug({ args, inputPath, outputPath }, 'Executing FFmpeg video compression');
+    await this.runProcess(args, signal);
+    return outputPath;
+  }
+
+  /** Converts a video clip (up to 15s) into a silent Telegram-native MP4 animation (GIF). */
+  public async convertToGifAnimation(
+    inputPath: string,
+    outputPath: string,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const args = [
+      '-y',
+      '-i',
+      inputPath,
+      '-t',
+      '15',
+      '-an',
+      '-vf',
+      "fps=15,scale='min(480,iw)':-2:flags=lanczos",
+      '-c:v',
+      'libx264',
+      '-pix_fmt',
+      'yuv420p',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '26',
+      '-movflags',
+      '+faststart',
+      outputPath,
+    ];
+    logger.debug({ args, inputPath, outputPath }, 'Executing FFmpeg GIF animation conversion');
+    await this.runProcess(args, signal);
+    return outputPath;
+  }
+
+  /**
    * Decodes a short mono 16 kHz signed 16-bit LE PCM clip optimized for Shazam fingerprinting.
    * Grabs up to `durationSeconds` (default 15s) starting from `startSeconds` (default 0).
    */

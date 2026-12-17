@@ -15,6 +15,16 @@ export interface CachedMediaPreview {
   queuedIds?: string[];
   /** Optional clip range (e.g. "01:10-02:05"). */
   timeRange?: string;
+  /** Multi-link batch messages: list of distinct URLs queued together. */
+  batchUrls?: string[];
+  /** Incoming Telegram media file metadata for conversion / song recognition menu. */
+  mediaFile?: {
+    fileId: string;
+    mediaKind: 'voice' | 'audio' | 'video' | 'video_note';
+    preferredExt: string;
+    fileName?: string;
+    replyToMessageId?: number;
+  };
 }
 
 const REDIS_PREFIX = 'grabbit:preview:';

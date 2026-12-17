@@ -30,6 +30,24 @@ function createMockContext(locale: 'en' | 'fa' = 'en'): BotContext {
   } as unknown as BotContext;
 }
 
+function createSyntheticTonePcm(durationSeconds = 4): Buffer {
+  const sampleRate = 16000;
+  const totalSamples = sampleRate * durationSeconds;
+  const buf = Buffer.alloc(totalSamples * 2);
+  for (let i = 0; i < totalSamples; i++) {
+    const t = i / sampleRate;
+    const env = 0.5 + 0.5 * Math.sin(2 * Math.PI * 2.5 * t);
+    const val =
+      env *
+      (Math.sin(2 * Math.PI * 440 * t) * 0.35 +
+        Math.sin(2 * Math.PI * 880 * t) * 0.25 +
+        Math.sin(2 * Math.PI * 1320 * t) * 0.2 +
+        Math.sin(2 * Math.PI * 2150 * t) * 0.2);
+    buf.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(val * 24000))), i * 2);
+  }
+  return buf;
+}
+
 describe('MusicRecognizer Service', () => {
   const tempDir = join(process.cwd(), 'temp');
   const dummyFile = join(tempDir, 'dummy_voice.ogg');
@@ -51,7 +69,7 @@ describe('MusicRecognizer Service', () => {
   });
 
   it('decodes PCM with FFmpeg, fingerprints with core shazam-signature, and maps track response', async () => {
-    const pcmFixture = Buffer.alloc(16000 * 2 * 4); // 4s of 16 kHz mono s16le PCM
+    const pcmFixture = createSyntheticTonePcm(4); // 4s of 16 kHz mono s16le PCM with acoustic peaks
     const mockFFmpeg = {
       extractAudioSampleForRecognition: vi
         .fn()
