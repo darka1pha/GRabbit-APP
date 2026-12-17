@@ -20,6 +20,7 @@ import { useI18n } from '../hooks/useI18n';
 import { useTheme } from '../hooks/useTheme';
 import { hapticLight, hapticSuccess, hapticError } from '../services/haptics';
 import { createStyles } from './GrabView.styles';
+import appIcon from '../assets/icon.png';
 
 interface GrabViewProps {
   initialUrl?: string;
@@ -289,7 +290,13 @@ export function GrabView({
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* Header */}
       <View style={styles.header}>
-        <Text style={[styles.title, textDirStyle]}>🐰 GRabbit</Text>
+        <View style={{ flexDirection: isRtl ? 'row-reverse' : 'row', alignItems: 'center', gap: 10 }}>
+          <Image
+            source={appIcon}
+            style={{ width: 32, height: 32, borderRadius: 8 }}
+          />
+          <Text style={[styles.title, textDirStyle]}>GRabbit</Text>
+        </View>
         <Text style={[styles.subtitle, textDirStyle]} numberOfLines={2}>
           {t('grab.subtitle')}
         </Text>
