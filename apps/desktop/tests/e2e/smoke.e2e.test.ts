@@ -140,10 +140,8 @@ describe('desktop smoke', () => {
     expect(path, 'downloaded file').toBeTruthy();
     expect(createHash('sha256').update(readFileSync(path!)).digest('hex')).toBe(payloadHash);
 
-    // The download's own row shows it finished: a completed status dot and 100%. (A finished row
-    // shows the site, not the word "Completed"; page-wide text matches only the toolbar's "Clear
-    // completed" button and the filter tab, which say nothing about this download.)
-    const row = page.getByRole('row').filter({ hasText: 'smoke.bin' }).filter({ hasText: '100%' });
-    await row.locator('.status-dot.completed').waitFor({ timeout: 15_000 });
+    // The download's own row shows it finished: data-status="completed" and the green check indicator.
+    const row = page.locator('[role="row"][data-status="completed"]').filter({ hasText: 'smoke.bin' });
+    await row.locator('.dl-item-done-dot').waitFor({ timeout: 15_000 });
   });
 });
