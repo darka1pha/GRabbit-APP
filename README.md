@@ -18,15 +18,15 @@ A lightweight, 100% standalone 32-connection download manager, 4K social media g
 
 ---
 
-## ⬇ Download Latest Release (`v1.4.0`)
+## ⬇ Download Latest Release (`v1.5.0`)
 
 All official builds are compiled automatically via GitHub Actions and published on the [**GitHub Releases**](https://github.com/darka1pha/GRabbit-APP/releases/latest) page:
 
 | Platform | Package Type | Requirements | Direct Download |
 | :--- | :--- | :--- | :--- |
-| **Windows Installer** *(Recommended)* | Full NSIS Setup (`.exe`) | Windows 10 / 11 (64-bit) | [**Download `GRabbit-Setup-1.4.0.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-Setup-1.4.0.exe) |
-| **Windows Portable** | Zero-Install Standalone (`.exe`) | Windows 10 / 11 (64-bit) | [**Download `GRabbit-1.4.0-portable.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-1.4.0-portable.exe) |
-| **Android Mobile App** | Universal APK (`.apk`) | Android 8.0+ | [**Download `GRabbit-v1.4.0.apk`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-v1.4.0.apk) |
+| **Windows Installer** *(Recommended)* | Full NSIS Setup (`.exe`) | Windows 10 / 11 (64-bit) | [**Download `GRabbit-Setup-1.5.0.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-Setup-1.5.0.exe) |
+| **Windows Portable** | Zero-Install Standalone (`.exe`) | Windows 10 / 11 (64-bit) | [**Download `GRabbit-1.5.0-portable.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-1.5.0-portable.exe) |
+| **Android Mobile App** | Universal APK (`.apk`) | Android 8.0+ | [**Download `GRabbit-v1.5.0.apk`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-v1.5.0.apk) |
 | **Checksums** | SHA-256 Hashes (`.txt`) | All Platforms | [**View `SHA256SUMS.txt`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/SHA256SUMS.txt) |
 
 > 📦 Browse all versions and release notes at **[github.com/darka1pha/GRabbit-APP/releases](https://github.com/darka1pha/GRabbit-APP/releases)**.
@@ -50,13 +50,13 @@ All official builds are compiled automatically via GitHub Actions and published 
 ## 📖 Quick Setup & Usage Guide
 
 ### 1. Windows Desktop App
-1. Download and run [**`GRabbit-Setup-1.4.0.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-Setup-1.4.0.exe) (or launch [**`GRabbit-1.4.0-portable.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-1.4.0-portable.exe)). Both `yt-dlp` and `FFmpeg` are bundled inside automatically.
+1. Download and run [**`GRabbit-Setup-1.5.0.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-Setup-1.5.0.exe) (or launch [**`GRabbit-1.5.0-portable.exe`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-1.5.0-portable.exe)). Both `yt-dlp` and `FFmpeg` are bundled inside automatically.
 2. **Unified Omnibar:** Paste any direct file link (`.iso`, `.zip`, `.mp4`), magnet link, or YouTube/Instagram/TikTok/Spotify/SoundCloud URL right into the top Omnibar—or use **+ Add** / **Batch** for multi-URL lists and URL patterns.
 3. **Slide-Over Inspector & 1-Click Speed Limit:** Click any download to open the slide-over inspector drawer (live speed sparkline, segments, checksums), and toggle global speed limits from the bottom status strip.
 4. **Global Quick Grab Shortcut:** Press `Ctrl + Alt + G` anywhere in Windows to open the floating Quick Grab bar without leaving your current window.
 
 ### 2. Android Mobile App (`.apk`)
-1. Download [**`GRabbit-v1.4.0.apk`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-v1.4.0.apk) on your Android device and tap to install *(allow "Install unknown apps" if prompted)*.
+1. Download [**`GRabbit-v1.5.0.apk`**](https://github.com/darka1pha/GRabbit-APP/releases/latest/download/GRabbit-v1.5.0.apk) on your Android device and tap to install *(allow "Install unknown apps" if prompted)*.
 2. **Share from Any App:** While watching a video in YouTube, Instagram, TikTok, or X, tap **Share → GRabbit** to inspect qualities and start downloading immediately.
 3. **Desktop Wi-Fi Sync (Optional):** Go to **Settings → Desktop RPC Bridge**, scan the QR code from Desktop Settings (or enter your PC's local LAN IP and port `31542`), and send heavy downloads straight from your phone to your PC.
 
