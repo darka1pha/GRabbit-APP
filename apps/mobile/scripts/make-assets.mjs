@@ -1,5 +1,5 @@
 // Generates GRabbit mobile assets (icon, adaptive icon, splash, favicon)
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
@@ -203,6 +203,8 @@ function render(size, isForeground = false) {
 
 mkdirSync(assetsDir, { recursive: true });
 
+const forceRegenerate = process.argv.includes('--force');
+
 const outputs = [
   [join(assetsDir, 'icon.png'), 512, false],
   [join(assetsDir, 'adaptive-icon.png'), 512, true],
@@ -211,6 +213,10 @@ const outputs = [
 ];
 
 for (const [path, size, isFg] of outputs) {
+  if (!forceRegenerate && existsSync(path)) {
+    console.log(`kept existing brand asset ${path}`);
+    continue;
+  }
   writeFileSync(path, render(size, isFg));
   console.log(`wrote ${path} (${size}x${size})`);
 }

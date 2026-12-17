@@ -1,6 +1,6 @@
 // Renders the GRabbit icon (sleek squircle tile, sculpted rabbit silhouette + tapered ears, high-speed download arrow) to PNG & ICO without dependencies.
 // Usage: node scripts/make-icon.mjs
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
@@ -234,22 +234,32 @@ export function renderIcon(size, isForeground = false) {
   return encodePng(size, rgba);
 }
 
+const forceRegenerate = process.argv.includes('--force');
+
 const outputs = [
   [join(root, 'build', 'icon.png'), 512],
   [join(root, 'resources', 'icon.png'), 256],
   [join(root, 'src', 'renderer', 'src', 'assets', 'icon.png'), 64],
 ];
 for (const [path, size] of outputs) {
+  if (!forceRegenerate && existsSync(path)) {
+    console.log(`kept existing brand asset ${path}`);
+    continue;
+  }
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, renderIcon(size));
   console.log(`wrote ${path} (${size}x${size})`);
 }
 
-// Also write multi-size Windows .ico for Electron Builder
+// Also write multi-size Windows .ico for Electron Builder (if missing or --force)
 const icoSizes = [256, 64, 48, 32, 16];
 const icoPath = join(root, 'build', 'icon.ico');
-writeFileSync(
-  icoPath,
-  encodeIco(icoSizes.map((size) => ({ size, png: renderIcon(size) })))
-);
-console.log(`wrote ${icoPath} (${icoSizes.join(', ')}px)`);
+if (!forceRegenerate && existsSync(icoPath)) {
+  console.log(`kept existing brand asset ${icoPath}`);
+} else {
+  writeFileSync(
+    icoPath,
+    encodeIco(icoSizes.map((size) => ({ size, png: renderIcon(size) })))
+  );
+  console.log(`wrote ${icoPath} (${icoSizes.join(', ')}px)`);
+}
