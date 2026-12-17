@@ -1,4 +1,5 @@
 import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { Archive, CircleAlert, CircleCheck, FileText, Film, File, Image, Info, Music, Package, X } from 'lucide-react';
 import type { Category, DownloadItem } from '../../../shared/types';
@@ -76,7 +77,7 @@ export function Modal({
     };
   }, [onClose]);
 
-  return (
+  const content = (
     <motion.div
       className="modal-backdrop"
       initial={{ opacity: 0 }}
@@ -109,6 +110,8 @@ export function Modal({
       </motion.div>
     </motion.div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 }
 
 export interface MenuEntry {
@@ -127,12 +130,13 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
+    const width = el.offsetWidth;
+    const height = Math.min(el.offsetHeight, window.innerHeight - 16);
     setPos({
-      x: Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)),
-      y: Math.max(8, Math.min(y, window.innerHeight - rect.height - 8)),
+      x: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+      y: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
     });
-  }, [x, y]);
+  }, [x, y, items.length]);
 
   useEffect(() => {
     const close = () => onClose();
@@ -149,11 +153,11 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
     };
   }, [onClose]);
 
-  return (
+  const menu = (
     <motion.div
       className="context-menu"
       ref={ref}
-      style={{ left: pos.x, top: pos.y }}
+      style={{ left: pos.x, top: pos.y, maxHeight: 'calc(100vh - 16px)', overflowY: 'auto' }}
       initial={{ opacity: 0, scale: 0.94, y: -4 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       transition={{ type: 'spring', damping: 24, stiffness: 380 }}
@@ -179,6 +183,8 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
       )}
     </motion.div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(menu, document.body) : menu;
 }
 
 export function Toasts() {

@@ -136,22 +136,22 @@ export function RecognizeView({ onFindAndDownload }: { onFindAndDownload(query: 
           </div>
         </div>
 
-        <div
-          className={`dropzone ${over ? 'over' : ''} ${busy ? 'busy' : ''}`}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setOver(true);
-          }}
-          onDragLeave={() => setOver(false)}
-          onDrop={onDrop}
-        >
-          <div className="icon-circle">{busy ? <AudioLines size={32} /> : <FileAudio size={32} />}</div>
-          <b style={{ fontSize: 15 }}>{busy ? t('rec.listening') : t('rec.drop')}</b>
-          {!busy && (
-            <>
-              <span className="muted small">{t('rec.or')}</span>
+        <div className="card recognize-input-card">
+          <div
+            className={`dropzone ${over ? 'over' : ''} ${busy ? 'busy' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setOver(true);
+            }}
+            onDragLeave={() => setOver(false)}
+            onDrop={onDrop}
+          >
+            <div className="icon-circle">{busy ? <AudioLines size={30} /> : <FileAudio size={30} />}</div>
+            <b style={{ fontSize: 15 }}>{busy ? t('rec.listening') : t('rec.drop')}</b>
+            {!busy && (
               <button
                 className="btn primary"
+                style={{ marginTop: 4 }}
                 onClick={async () => {
                   const path = await api.settings.chooseFile([
                     { name: 'Audio / Video', extensions: ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus', 'wma', 'mp4', 'mkv', 'webm', 'mov', 'avi', 'oga', '3gp'] },
@@ -161,27 +161,30 @@ export function RecognizeView({ onFindAndDownload }: { onFindAndDownload(query: 
               >
                 {t('rec.choose')}
               </button>
-            </>
-          )}
-          {busy && <LoaderCircle className="spin" size={20} color="var(--accent)" />}
-        </div>
-
-        <form
-          className="row"
-          style={{ marginTop: 14 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (isHttpUrl(url)) void identify(() => api.recognize.url(url.trim()));
-          }}
-        >
-          <div className="input-with-icon grow">
-            <Link size={15} />
-            <input className="input" value={url} placeholder={t('rec.urlPlaceholder')} onChange={(e) => setUrl(e.target.value)} spellCheck={false} />
+            )}
+            {busy && <LoaderCircle className="spin" size={20} color="var(--accent)" />}
           </div>
-          <button className="btn" type="submit" disabled={busy || !isHttpUrl(url)}>
-            {t('rec.identify')}
-          </button>
-        </form>
+
+          <div className="recognize-divider">
+            <span>{t('rec.or')}</span>
+          </div>
+
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (isHttpUrl(url)) void identify(() => api.recognize.url(url.trim()));
+            }}
+          >
+            <div className="input-with-icon grow">
+              <Link size={15} />
+              <input className="input" value={url} placeholder={t('rec.urlPlaceholder')} onChange={(e) => setUrl(e.target.value)} spellCheck={false} />
+            </div>
+            <button className="btn primary" type="submit" disabled={busy || !isHttpUrl(url)}>
+              {t('rec.identify')}
+            </button>
+          </form>
+        </div>
 
         <AnimatePresence>
           {error && (

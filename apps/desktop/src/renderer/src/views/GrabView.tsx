@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AudioLines,
@@ -10,9 +10,11 @@ import {
   Film,
   FolderOpen,
   Info,
+  Layers,
   LoaderCircle,
   ListMusic,
   Pin,
+  Plus,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -27,7 +29,7 @@ import { isMagnetLink, parseTimeRange } from '@grabbit/utils';
 import { formatBytes, formatDuration, isHttpUrl, looksLikeDirectFile } from '../format';
 import { Thumb } from '../components/ui';
 
-const PLATFORM_LABELS = ['YouTube', 'YouTube Music', 'Spotify', 'Instagram', 'SoundCloud', 'TikTok', 'X', 'Reddit', 'Vimeo', 'Facebook', 'Twitch', '+1000'];
+const PLATFORM_SUMMARY = 'YouTube · Spotify · Instagram · TikTok · SoundCloud · X · Direct files & Magnets · 1,000+ sites';
 
 const GRAB_HISTORY_KEY = 'grabbit.grab.history';
 const GRAB_HISTORY_MAX = 6;
@@ -121,6 +123,10 @@ export function GrabView({
   onOpenAddDialog,
   onOpenTorrent,
   onAdded,
+  embedded = false,
+  onOpenManualAdd,
+  onOpenBatchAdd,
+  onOpenPatternAdd,
 }: {
   pendingInput: string | null;
   clipboardLink: ClipboardLink | null;
@@ -129,6 +135,10 @@ export function GrabView({
   /** Magnet links belong in the torrent dialog, not in a media lookup or a search. */
   onOpenTorrent(magnet: string): void;
   onAdded(): void;
+  embedded?: boolean;
+  onOpenManualAdd?: () => void;
+  onOpenBatchAdd?: () => void;
+  onOpenPatternAdd?: () => void;
 }) {
   const { t } = useI18n();
   const { toast } = useApp();
@@ -138,6 +148,19 @@ export function GrabView({
   const [recentGrabs, setRecentGrabs] = useState<RecentGrabItem[]>(loadGrabHistory);
   const [showExtras, setShowExtras] = useState(false);
   const [extras, setExtras] = useState<MediaExtrasOptions>(DEFAULT_EXTRAS);
+  const [omnibarFocused, setOmnibarFocused] = useState(false);
+  const omnibarWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!omnibarFocused) return;
+    const onDown = (e: MouseEvent) => {
+      if (omnibarWrapRef.current && !omnibarWrapRef.current.contains(e.target as Node)) {
+        setOmnibarFocused(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [omnibarFocused]);
 
   function togglePinRecent(url: string) {
     setRecentGrabs((prev) => {
@@ -211,13 +234,326 @@ export function GrabView({
   async function add(requests: AddMediaDownloadRequest[]) {
     try {
       const added = await api.downloads.addMedia(requests);
-      toast(t('grab.added', { count: added.length }), 'success', { label: t('nav.downloads'), run: onAdded });
+      toast(t('grab.added', { count: added.length }), 'success', embedded ? undefined : { label: t('nav.downloads'), run: onAdded });
+      if (embedded) {
+        setState({ kind: 'idle' });
+        setInput('');
+      }
     } catch (err) {
       toast(errorText(t, err), 'error');
     }
   }
 
   const showClipboard = clipboardLink && clipboardLink.url !== input && state.kind !== 'loading';
+
+  if (embedded) {
+    const showQuickPopover = omnibarFocused && !input.trim() && state.kind === 'idle' && (recentGrabs.length > 0 || Boolean(onOpenPatternAdd));
+    return (
+      <div className="omnibar-wrap" ref={omnibarWrapRef}>
+        <div className="omnibar-row">
+          <form
+            className="omnibar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setOmnibarFocused(false);
+              void submit();
+            }}
+          >
+            <button
+              type="button"
+              className="btn ghost icon sm"
+              title={t('grab.paste')}
+              onClick={async () => {
+                const text = (await navigator.clipboard.readText().catch(() => '')).trim();
+                if (text) {
+                  setOmnibarFocused(false);
+                  void submit(text);
+                }
+              }}
+            >
+              <Clipboard size={15} />
+            </button>
+            <input
+              value={input}
+              placeholder={t('grab.placeholder')}
+              onFocus={() => setOmnibarFocused(true)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setOmnibarFocused(false);
+                  (e.currentTarget as HTMLInputElement).blur();
+                }
+              }}
+              onChange={(e) => setInput(e.target.value)}
+              spellCheck={false}
+            />
+            {input && (
+              <button
+                type="button"
+                className="btn ghost icon sm"
+                title={t('common.clear')}
+                onClick={() => {
+                  setInput('');
+                  if (state.kind !== 'idle') setState({ kind: 'idle' });
+                }}
+              >
+                <X size={15} />
+              </button>
+            )}
+            <button className="btn primary sm omnibar-submit" type="submit" disabled={!input.trim() || state.kind === 'loading'}>
+              {state.kind === 'loading' ? (
+                <LoaderCircle size={14} className="spin" />
+              ) : isHttpUrl(input) || isMagnetLink(input) || !input.trim() ? (
+                <Download size={14} />
+              ) : (
+                <Search size={14} />
+              )}
+              <span>{isHttpUrl(input) || isMagnetLink(input) || !input.trim() ? t('grab.button') : t('grab.search')}</span>
+            </button>
+          </form>
+
+          {onOpenManualAdd && (
+            <button
+              type="button"
+              className="btn omnibar-action-btn"
+              onClick={onOpenManualAdd}
+              title={`${t('dl.add')} (Ctrl+N)`}
+            >
+              <Plus size={15} />
+              <span>{t('dl.add')}</span>
+            </button>
+          )}
+          {onOpenBatchAdd && (
+            <button
+              type="button"
+              className="btn omnibar-action-btn"
+              onClick={onOpenBatchAdd}
+              title={t('dl.addBatch')}
+            >
+              <Layers size={14} />
+              <span className="hide-narrow">{t('dl.addBatch')}</span>
+            </button>
+          )}
+        </div>
+
+        <AnimatePresence>
+          {showQuickPopover && (
+            <motion.div
+              className="omnibar-popover"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.14 }}
+            >
+              <div className="omnibar-quick-chips">
+                {onOpenBatchAdd && (
+                  <button
+                    type="button"
+                    className="omnibar-quick-chip"
+                    onClick={() => {
+                      setOmnibarFocused(false);
+                      onOpenBatchAdd();
+                    }}
+                  >
+                    <Layers size={13} />
+                    <span>{t('dl.addBatch')}</span>
+                  </button>
+                )}
+                {onOpenPatternAdd && (
+                  <button
+                    type="button"
+                    className="omnibar-quick-chip"
+                    onClick={() => {
+                      setOmnibarFocused(false);
+                      onOpenPatternAdd();
+                    }}
+                  >
+                    <Zap size={13} />
+                    <span>{t('add.modePattern')}</span>
+                  </button>
+                )}
+              </div>
+
+              {recentGrabs.length > 0 && (
+                <div className="omnibar-recents">
+                  <div className="omnibar-recents-head">
+                    <span className="row" style={{ gap: 6 }}>
+                      <Clock size={12} className="muted" />
+                      <span className="small muted">{t('grab.recent')}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn ghost xs"
+                      onClick={() => {
+                        setRecentGrabs([]);
+                        saveGrabHistory([]);
+                      }}
+                    >
+                      {t('common.clear')}
+                    </button>
+                  </div>
+                  <div className="omnibar-recents-list">
+                    {recentGrabs.map((r) => (
+                      <div
+                        key={r.url}
+                        className={`omnibar-recent-row ${r.pinned ? 'pinned' : ''}`}
+                        onClick={() => {
+                          setOmnibarFocused(false);
+                          void submit(r.url);
+                        }}
+                      >
+                        <Thumb src={r.thumbnailUrl} className="omnibar-recent-thumb" />
+                        <div className="omnibar-recent-info">
+                          <div className="ellipsis" style={{ fontWeight: 550, fontSize: 12.5 }}>{r.title}</div>
+                          <div className="small muted ellipsis">{r.uploader || r.platform}</div>
+                        </div>
+                        <span className="badge">{r.platform}</span>
+                        <button
+                          type="button"
+                          className={`btn ghost sm icon recent-pin-btn ${r.pinned ? 'pinned' : ''}`}
+                          title={r.pinned ? t('grab.unpinRecent') : t('grab.pinRecent')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            togglePinRecent(r.url);
+                          }}
+                        >
+                          <Pin size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {showClipboard && (
+            <motion.div
+              className="omnibar-clipboard"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.16 }}
+            >
+              <Sparkles size={14} color="var(--accent)" />
+              <span className="small ellipsis mono grow">{clipboardLink.url}</span>
+              <button
+                type="button"
+                className="btn sm primary"
+                onClick={() =>
+                  clipboardLink.kind === 'file'
+                    ? onOpenAddDialog(clipboardLink.url)
+                    : clipboardLink.kind === 'torrent'
+                      ? onOpenTorrent(clipboardLink.url)
+                      : void submit(clipboardLink.url)
+                }
+              >
+                {t('grab.useIt')}
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {state.kind !== 'idle' && (
+            <motion.div
+              className="omnibar-sheet"
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            >
+              <div className="omnibar-sheet-head">
+                <span className="small muted">
+                  {state.kind === 'loading'
+                    ? state.text
+                    : state.kind === 'search'
+                      ? `${t('grab.search')}: “${state.query}”`
+                      : state.kind === 'media'
+                        ? state.meta.title || state.meta.items[0]?.title
+                        : t('dl.error')}
+                </span>
+                <button
+                  type="button"
+                  className="btn ghost icon sm"
+                  title={t('common.close')}
+                  onClick={() => setState({ kind: 'idle' })}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <div className="omnibar-sheet-body">
+                {state.kind === 'loading' && (
+                  <div className="card media-card skeleton-card" style={{ marginTop: 0 }}>
+                    <div className="skeleton-box" style={{ aspectRatio: '16 / 9', borderRadius: 10 }} />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, justifyContent: 'center' }}>
+                      <div className="row" style={{ gap: 10 }}>
+                        <LoaderCircle size={18} className="spin" color="var(--accent)" />
+                        <b style={{ color: 'var(--accent)' }}>{state.text}</b>
+                      </div>
+                      <div className="skeleton-box" style={{ height: 20, width: '75%' }} />
+                      <div className="skeleton-box" style={{ height: 14, width: '40%' }} />
+                    </div>
+                  </div>
+                )}
+
+                {state.kind === 'error' && (
+                  <div className="banner error" style={{ marginTop: 0 }}>
+                    <CircleAlert size={17} />
+                    <div className="grow">{state.message}</div>
+                    {state.url && (
+                      <button className="btn sm" onClick={() => onOpenAddDialog(state.url!)}>
+                        <Download size={14} /> {t('grab.asFile')}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {state.kind === 'media' && !state.meta.isCollection && (
+                  <SingleMedia
+                    item={state.meta.items[0]}
+                    directory={directory}
+                    onDirectory={setDirectory}
+                    onDownload={(item, option) => void add([toRequest(item, option, directory, extras)])}
+                  />
+                )}
+
+                {state.kind === 'media' && state.meta.isCollection && (
+                  <Collection
+                    meta={state.meta}
+                    directory={directory}
+                    extras={extras}
+                    onDirectory={setDirectory}
+                    onDownload={(requests) => void add(requests)}
+                  />
+                )}
+
+                {state.kind === 'media' && (
+                  <ExtrasBar
+                    extras={extras}
+                    availableSubtitleLangs={state.meta.items[0]?.availableSubtitleLangs}
+                    open={showExtras}
+                    onToggle={() => setShowExtras((v) => !v)}
+                    onChange={setExtras}
+                  />
+                )}
+
+                {state.kind === 'search' && (
+                  <SearchResults
+                    query={state.query}
+                    items={state.items}
+                    onQuick={(item, format) => void quickAdd(item, format)}
+                    onMore={(item) => void submit(item.url)}
+                  />
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  }
 
   return (
     <div className="page">
@@ -262,13 +598,7 @@ export function GrabView({
               {isHttpUrl(input) || isMagnetLink(input) || !input.trim() ? t('grab.button') : t('grab.search')}
             </button>
           </form>
-          <div className="platforms">
-            {PLATFORM_LABELS.map((p) => (
-              <span key={p} className="platform-chip">
-                {p}
-              </span>
-            ))}
-          </div>
+          <div className="platforms-line">{PLATFORM_SUMMARY}</div>
           <AnimatePresence>
             {showClipboard && (
               <motion.div
@@ -342,16 +672,6 @@ export function GrabView({
           </motion.div>
         )}
 
-        {state.kind === 'media' && (
-          <ExtrasBar
-            extras={extras}
-            availableSubtitleLangs={state.meta.items[0]?.availableSubtitleLangs}
-            open={showExtras}
-            onToggle={() => setShowExtras((v) => !v)}
-            onChange={setExtras}
-          />
-        )}
-
         {state.kind === 'media' && !state.meta.isCollection && (
           <SingleMedia
             item={state.meta.items[0]}
@@ -368,6 +688,16 @@ export function GrabView({
             extras={extras}
             onDirectory={setDirectory}
             onDownload={(requests) => void add(requests)}
+          />
+        )}
+
+        {state.kind === 'media' && (
+          <ExtrasBar
+            extras={extras}
+            availableSubtitleLangs={state.meta.items[0]?.availableSubtitleLangs}
+            open={showExtras}
+            onToggle={() => setShowExtras((v) => !v)}
+            onChange={setExtras}
           />
         )}
 

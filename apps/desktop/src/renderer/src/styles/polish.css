@@ -250,6 +250,94 @@
   background: var(--accent-soft);
 }
 
+/* ------------------------------------------------------------------ visual refinement pass */
+
+.titlebar {
+  backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+}
+
+.sidebar {
+  background: color-mix(in srgb, var(--surface) 96%, var(--bg));
+}
+
+.dropdown-popover,
+.queue-dropdown-popover {
+  backdrop-filter: blur(16px);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+}
+
+.dl-table thead th {
+  backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  font-size: 11.5px;
+  letter-spacing: 0.03em;
+}
+
+.dl-row {
+  transition: background-color 0.12s ease;
+}
+
+.dl-row .row-actions {
+  opacity: 0.55;
+  transition: opacity 0.14s ease;
+}
+
+.dl-row:hover .row-actions,
+.dl-row.selected .row-actions,
+.dl-row:focus-within .row-actions {
+  opacity: 1;
+}
+
+.dl-row.selected td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+[dir='rtl'] .dl-row.selected td:first-child {
+  box-shadow: inset -3px 0 0 var(--accent);
+}
+
+.card.tip {
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.card.tip:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow);
+}
+
+.settings-section .card {
+  box-shadow: var(--shadow-sm);
+}
+
+.settings-section > h3 {
+  letter-spacing: -0.01em;
+  margin-bottom: 10px;
+}
+
+.floating-selection-bar {
+  backdrop-filter: blur(16px);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+}
+
+.starter-card {
+  transition: border-color 0.15s ease, transform 0.14s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.starter-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--surface-2);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow);
+}
+
+.starter-card:hover svg {
+  color: var(--accent);
+}
+
 .modal-backdrop {
   backdrop-filter: blur(6px);
 }

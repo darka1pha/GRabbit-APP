@@ -15,7 +15,6 @@ import {
 import { onDeviceYtDlp } from '../services/ytdlp';
 import { useDownloads } from '../hooks/useDownloads';
 import { MotionView, MotionPressable } from './motion';
-import { PlatformChips } from './grab/PlatformChips';
 import { TrackRow } from './grab/TrackRow';
 import { useI18n } from '../hooks/useI18n';
 import { useTheme } from '../hooks/useTheme';
@@ -454,8 +453,23 @@ export function GrabView({
         </MotionView>
       )}
 
-      {/* Platform Chips */}
-      <PlatformChips />
+      {/* Subtle Supported Sources Caption */}
+      {!resolvedMeta && (
+        <Text
+          style={[
+            textDirStyle,
+            {
+              fontSize: 12,
+              color: colors.textMuted,
+              textAlign: 'center',
+              marginTop: 4,
+              marginBottom: 8,
+            },
+          ]}
+        >
+          YouTube · Spotify · Instagram · TikTok · SoundCloud · X · 1,000+ sites
+        </Text>
+      )}
 
       {/* Error Banner */}
       {errorMessage && (

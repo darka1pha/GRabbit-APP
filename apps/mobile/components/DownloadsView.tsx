@@ -631,74 +631,88 @@ export function DownloadsView({ onPlayMedia, onOpenInGrab }: DownloadsViewProps)
           )}
         </View>
 
-        {/* Live Speed & Overall Transfer Hero Summary Card */}
-        <View style={[styles.heroSummaryCard, isLive && styles.heroSummaryCardLive]}>
-          <View style={[styles.heroMetricsRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
-            <View
-              style={[
-                styles.heroMetricCol,
-                { alignItems: isRtl ? 'flex-end' : 'flex-start' },
-              ]}
-            >
-              <View style={[styles.heroLabelRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
-                <View
-                  style={[
-                    styles.heroLiveDot,
-                    { backgroundColor: isLive ? colors.accent : colors.textMuted },
-                  ]}
-                />
-                <Text style={styles.heroLabelText}>{t('dl.summary.throughput')}</Text>
-              </View>
-              <View style={[styles.heroValueRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
-                <Text style={styles.heroValueText}>
-                  {formatSpeed(displayedSpeed) || '0 B/s'}
-                </Text>
-                <View style={styles.heroActivePill}>
-                  <Text style={styles.heroActivePillText}>
-                    {t('dl.active', { count: activeCountValue })}
+        {/* Live Speed & Overall Transfer Hero Summary Card — expands when active, slim bar when idle */}
+        {isLive ? (
+          <View style={[styles.heroSummaryCard, styles.heroSummaryCardLive]}>
+            <View style={[styles.heroMetricsRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+              <View
+                style={[
+                  styles.heroMetricCol,
+                  { alignItems: isRtl ? 'flex-end' : 'flex-start' },
+                ]}
+              >
+                <View style={[styles.heroLabelRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                  <View
+                    style={[
+                      styles.heroLiveDot,
+                      { backgroundColor: colors.accent },
+                    ]}
+                  />
+                  <Text style={styles.heroLabelText}>{t('dl.summary.throughput')}</Text>
+                </View>
+                <View style={[styles.heroValueRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                  <Text style={styles.heroValueText}>
+                    {formatSpeed(displayedSpeed) || '0 B/s'}
                   </Text>
+                  <View style={styles.heroActivePill}>
+                    <Text style={styles.heroActivePillText}>
+                      {t('dl.active', { count: activeCountValue })}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.heroMetricDivider} />
+
+              <View
+                style={[
+                  styles.heroMetricCol,
+                  { alignItems: isRtl ? 'flex-end' : 'flex-start' },
+                ]}
+              >
+                <View style={[styles.heroLabelRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                  <Ionicons name="cloud-download-outline" size={12} color={colors.textSecondary} />
+                  <Text style={styles.heroLabelText}>
+                    {progressPct !== null ? t('dl.summary.overall') : t('dl.summary.downloaded')}
+                  </Text>
+                </View>
+                <View style={[styles.heroValueRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+                  <Text style={styles.heroValueText}>{formatBytes(summary.receivedBytes)}</Text>
+                  {progressPct !== null && (
+                    <Text style={styles.heroSubMetricText}>{progressPct}%</Text>
+                  )}
                 </View>
               </View>
             </View>
 
-            <View style={styles.heroMetricDivider} />
-
-            <View
-              style={[
-                styles.heroMetricCol,
-                { alignItems: isRtl ? 'flex-end' : 'flex-start' },
-              ]}
-            >
-              <View style={[styles.heroLabelRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
-                <Ionicons name="cloud-download-outline" size={12} color={colors.textSecondary} />
-                <Text style={styles.heroLabelText}>
-                  {progressPct !== null ? t('dl.summary.overall') : t('dl.summary.downloaded')}
-                </Text>
+            {progressPct !== null && (
+              <View style={styles.heroProgressTrack}>
+                <View
+                  style={[
+                    styles.heroProgressFill,
+                    {
+                      width: `${progressPct}%`,
+                      backgroundColor:
+                        progressPct >= 100 && activeCountValue === 0 ? colors.success : colors.accent,
+                    },
+                  ]}
+                />
               </View>
-              <View style={[styles.heroValueRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
-                <Text style={styles.heroValueText}>{formatBytes(summary.receivedBytes)}</Text>
-                {progressPct !== null && (
-                  <Text style={styles.heroSubMetricText}>{progressPct}%</Text>
-                )}
-              </View>
+            )}
+          </View>
+        ) : summary.total > 0 ? (
+          <View style={[styles.heroCompactRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+            <View style={[styles.heroLabelRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+              <Ionicons name="cloud-download-outline" size={13} color={colors.textSecondary} />
+              <Text style={styles.heroLabelText}>{t('dl.summary.downloaded')}:</Text>
+              <Text style={styles.heroCompactValue}>{formatBytes(summary.receivedBytes)}</Text>
+            </View>
+            <View style={[styles.heroLabelRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+              <View style={[styles.heroLiveDot, { backgroundColor: colors.textMuted }]} />
+              <Text style={styles.heroLabelText}>{t('status.idle')}</Text>
             </View>
           </View>
-
-          {progressPct !== null && (
-            <View style={styles.heroProgressTrack}>
-              <View
-                style={[
-                  styles.heroProgressFill,
-                  {
-                    width: `${progressPct}%`,
-                    backgroundColor:
-                      progressPct >= 100 && activeCountValue === 0 ? colors.success : colors.accent,
-                  },
-                ]}
-              />
-            </View>
-          )}
-        </View>
+        ) : null}
 
         {/* Device Mode Segmented Pill (Local vs Desktop PC) — only shown when paired */}
         {bridgeEnabled && (
@@ -749,7 +763,27 @@ export function DownloadsView({ onPlayMedia, onOpenInGrab }: DownloadsViewProps)
           </View>
         )}
 
-        {/* Unified Compact Search + Filters Sheet Trigger */}
+        {/* Clear Remote Mode Banner when controlling Desktop PC */}
+        {bridgeEnabled && deviceMode === 'desktop' && (
+          <View style={[styles.desktopModeBanner, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
+            <Ionicons name="desktop-outline" size={15} color={colors.accent} />
+            <Text style={[styles.desktopModeBannerText, textDirStyle]} numberOfLines={1}>
+              {t('mobile.desktopPc')}
+            </Text>
+            <TouchableOpacity
+              onPress={() => {
+                void hapticLight();
+                setDeviceMode('local');
+              }}
+              style={styles.desktopModeSwitchBtn}
+            >
+              <Text style={styles.desktopModeSwitchText}>{t('mobile.localDevice')}</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Unified Compact Search + Filters Sheet Trigger (hidden when local list is completely empty) */}
+        {(deviceMode === 'desktop' || tasks.length > 0) && (
         <View style={[styles.searchControlsRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
           <View
             style={[styles.searchRow, { flex: 1, flexDirection: isRtl ? 'row-reverse' : 'row' }]}
@@ -804,8 +838,10 @@ export function DownloadsView({ onPlayMedia, onOpenInGrab }: DownloadsViewProps)
             )}
           </TouchableOpacity>
         </View>
+        )}
 
         {/* Quick Tap Status Filter Strip */}
+        {(deviceMode === 'desktop' || tasks.length > 0) && (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -841,29 +877,52 @@ export function DownloadsView({ onPlayMedia, onOpenInGrab }: DownloadsViewProps)
             );
           })}
         </ScrollView>
+        )}
 
-        {/* Active filter summary pills (shown only when filtered) */}
+        {/* Active filter summary pills (tap any pill to dismiss) */}
         {activeFilterCount > 0 && (
           <View style={[styles.activeFiltersRow, { flexDirection: isRtl ? 'row-reverse' : 'row' }]}>
             {selectedQueueId !== 'all' && (
-              <View style={styles.activeChip}>
+              <TouchableOpacity
+                style={[styles.activeChip, { flexDirection: isRtl ? 'row-reverse' : 'row', gap: 4 }]}
+                onPress={() => {
+                  void hapticLight();
+                  setSelectedQueueId('all');
+                }}
+              >
                 <Text style={styles.activeChipText}>
                   {queues.find((q) => q.id === selectedQueueId)?.name || selectedQueueId}
                 </Text>
-              </View>
+                <Ionicons name="close" size={12} color={colors.accent} />
+              </TouchableOpacity>
             )}
             {selectedCategory !== 'all' && (
-              <View style={styles.activeChip}>
+              <TouchableOpacity
+                style={[styles.activeChip, { flexDirection: isRtl ? 'row-reverse' : 'row', gap: 4 }]}
+                onPress={() => {
+                  void hapticLight();
+                  setSelectedCategory('all');
+                }}
+              >
                 <Text style={styles.activeChipText}>{getCategoryLabel(selectedCategory)}</Text>
-              </View>
+                <Ionicons name="close" size={12} color={colors.accent} />
+              </TouchableOpacity>
             )}
             {statusFilter !== 'all' && (
-              <View style={styles.activeChip}>
+              <TouchableOpacity
+                style={[styles.activeChip, { flexDirection: isRtl ? 'row-reverse' : 'row', gap: 4 }]}
+                onPress={() => {
+                  void hapticLight();
+                  setStatusFilter('all');
+                }}
+              >
                 <Text style={styles.activeChipText}>{getStatusLabel(statusFilter)}</Text>
-              </View>
+                <Ionicons name="close" size={12} color={colors.accent} />
+              </TouchableOpacity>
             )}
             <TouchableOpacity
               onPress={() => {
+                void hapticLight();
                 setSelectedQueueId('all');
                 setSelectedCategory('all');
                 setStatusFilter('all');
@@ -921,6 +980,7 @@ export function DownloadsView({ onPlayMedia, onOpenInGrab }: DownloadsViewProps)
     resumeAll,
     bridgeEnabled,
     deviceMode,
+    tasks.length,
     searchQuery,
     activeFilterCount,
     selectedQueueId,

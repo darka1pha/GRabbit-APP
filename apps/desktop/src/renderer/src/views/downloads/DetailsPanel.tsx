@@ -128,47 +128,56 @@ export function DetailsPanel({
       setSpeedHistory((prev) => [...prev, item.speed ?? 0].slice(-25));
     }
   }, [item.speed, item.status]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   const total = item.totalBytes ?? 0;
   const sep = item.directory.includes('/') && !item.directory.includes('\\') ? '/' : '\\';
   const baseDir = item.directory.replace(/[\\/]+$/, '');
   const where = item.filePath ?? `${baseDir}${sep}${item.fileName}`;
   return (
-    <motion.div
-      className="details"
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 16 }}
+    <motion.aside
+      className="details details-drawer"
+      initial={{ opacity: 0, x: 24 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, x: 24 }}
       transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
     >
       <div className="details-header full">
         <FileIcon item={item} />
         <div className="grow" style={{ minWidth: 0 }}>
-          <b className="ellipsis" style={{ display: 'block', fontSize: 13.5 }}>
+          <b className="ellipsis" style={{ display: 'block', fontSize: 13.5 }} title={item.fileName}>
             {item.fileName}
           </b>
           <span className="small muted">{t(`status.${item.status}` as MessageKey)}</span>
         </div>
-        <button className="btn sm" onClick={onCopyUrl} title={t('dl.copyLink')}>
-          <Copy size={13} /> {t('dl.copyLink')}
+        <button className="btn ghost sm icon" onClick={onClose} title={t('common.close')}>
+          <X size={15} />
         </button>
+      </div>
+
+      <div className="details-actions full">
         {item.status === 'completed' && (
-          <>
-            <button className="btn sm primary" onClick={onOpenFile}>
-              <ExternalLink size={13} /> {t('dl.open')}
-            </button>
-            {!isFolderDownload(item) && (
-              <button className="btn sm" onClick={onSendToMobile}>
-                <Smartphone size={13} /> {t('dl.sendToMobile')}
-              </button>
-            )}
-          </>
+          <button className="btn sm primary" onClick={onOpenFile}>
+            <ExternalLink size={13} /> {t('dl.open')}
+          </button>
         )}
         <button className="btn sm" onClick={onOpenFolder}>
           <FolderOpen size={13} /> {t('dl.showInFolder')}
         </button>
-        <button className="btn ghost sm icon" onClick={onClose} title={t('common.close')}>
-          <X size={15} />
+        <button className="btn sm" onClick={onCopyUrl} title={t('dl.copyLink')}>
+          <Copy size={13} /> {t('dl.copyLink')}
         </button>
+        {item.status === 'completed' && !isFolderDownload(item) && (
+          <button className="btn sm" onClick={onSendToMobile}>
+            <Smartphone size={13} /> {t('dl.sendToMobile')}
+          </button>
+        )}
       </div>
       <dl className="kv full">
         <dt>{t('dl.url')}</dt>
@@ -267,6 +276,6 @@ export function DetailsPanel({
           </div>
         </div>
       )}
-    </motion.div>
+    </motion.aside>
   );
 }

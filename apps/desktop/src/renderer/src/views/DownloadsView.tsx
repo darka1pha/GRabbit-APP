@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Activity, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, ChevronDown, ChevronRight, Clock, Copy, Download, ExternalLink, FolderOpen, Gauge, Inbox, Layers, Link, Music, Pause, Play, Plus, RotateCw, Search, Settings, ShieldCheck, SlidersHorizontal, Smartphone, Trash2, X, Zap } from 'lucide-react';
-import type { Category, DownloadItem, DownloadQueue, LanTransferInfo } from '../../../shared/types';
+import { Activity, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, ChevronDown, ChevronRight, Clock, Copy, Download, ExternalLink, FolderOpen, Gauge, Layers, Link, Music, Pause, Play, Plus, RotateCw, Search, Settings, ShieldCheck, SlidersHorizontal, Smartphone, Trash2, X } from 'lucide-react';
+import { CATEGORIES, type Category, type ClipboardLink, type DownloadItem, type DownloadQueue, type LanTransferInfo } from '../../../shared/types';
 import { errorText, useI18n, type MessageKey } from '../i18n';
 import { api, useApp } from '../state';
 import { formatBytes, computeDownloadSummary } from '../format';
@@ -9,6 +9,7 @@ import { ContextMenu, MenuEntry } from '../components/ui';
 import { QueueConfigModal } from '../components/QueueConfigModal';
 import { QRCodeModal } from '../components/QRCodeModal';
 import { MediaPreviewModal, isPreviewableMedia } from '../components/MediaPreviewModal';
+import { GrabView } from './GrabView';
 import { downloadStore } from '../downloads-store';
 import { formatScheduleCountdown, getScheduleWindowState } from '../utils/schedule';
 import { type StatusFilter, type GroupByOption, type DensityOption, ROW_HEIGHT_COMFORTABLE, ROW_HEIGHT_COMPACT, ACTIVE, matchesStatus, buildGroups, type DownloadGroup, fraction, canPause, isFolderDownload, canResume, restoreRemovedItems } from './downloads/model';
@@ -31,17 +32,34 @@ type DialogState =
 
 export function DownloadsView({
   category,
+  onCategoryChange,
+  onClearCategory,
   onAdd,
+  onOpenTorrent,
+  pendingGrabInput,
+  clipboardLink,
+  onConsumePendingGrab,
   onGoGrab,
   onGoSettings,
 }: {
   category: Category | 'all';
+  onCategoryChange?: (next: Category | 'all') => void;
+  onClearCategory?: () => void;
   onAdd(url?: string, mode?: 'single' | 'batch' | 'pattern'): void;
+  onOpenTorrent?: (magnet: string) => void;
+  pendingGrabInput?: string | null;
+  clipboardLink?: ClipboardLink | null;
+  onConsumePendingGrab?: () => void;
   onGoGrab?: () => void;
   onGoSettings?: (section?: string) => void;
 }) {
   const { t, language } = useI18n();
-  const { downloads, queues, refreshQueues, toast } = useApp();
+  const { downloads, queues, refreshQueues, settings, updateSettings, toast } = useApp();
+  const lastLimitRef = useRef<number>(500);
+  const currentLimit = settings?.globalSpeedLimitKBps ?? 0;
+  useEffect(() => {
+    if (currentLimit > 0) lastLimitRef.current = currentLimit;
+  }, [currentLimit]);
   const [selectedQueueId, setSelectedQueueId] = useState<string | 'all'>('all');
   const [queueModal, setQueueModal] = useState<{ queue?: DownloadQueue | null } | null>(null);
   const [filter, setFilter] = useState<StatusFilter>('all');
@@ -289,19 +307,6 @@ export function DownloadsView({
     },
     [t, toast, onGoSettings]
   );
-
-  const isAllSelected = visible.length > 0 && visible.every((d) => selected.has(d.id));
-  const isPartiallySelected = visible.some((d) => selected.has(d.id)) && !isAllSelected;
-
-  const toggleSelectAll = useCallback(() => {
-    if (isAllSelected) {
-      setSelected(new Set());
-      setInspectingId(null);
-    } else {
-      setSelected(new Set(visible.map((d) => d.id)));
-      setInspectingId(null);
-    }
-  }, [isAllSelected, visible]);
 
   const groups = useMemo(
     () => buildGroups(visible, groupBy, { t, queues, queueDisplayName, queueNames }),
@@ -695,326 +700,444 @@ export function DownloadsView({
   return (
     <div className="dl-layout">
       <div className="dl-head">
-        <div className="dl-head-primary">
-          <h1>{category === 'all' ? t('dl.title') : t(`cat.${category}` as MessageKey)}</h1>
-          <span className="dl-count-chip">{counts.all}</span>
-          <div style={{ flex: 1 }} />
-          <div className="input-with-icon" style={{ width: 240 }}>
-            <Search size={15} />
-            <input
-              ref={searchInputRef}
-              id="dl-search-input"
-              className="input"
-              value={query}
-              placeholder={t('dl.searchPlaceholder')}
-              onChange={(e) => setQuery(e.target.value)}
-              style={query ? { paddingInlineEnd: 28 } : undefined}
-            />
-            {query && (
-              <button
-                type="button"
-                className="input-clear-btn"
-                title={t('common.clear')}
-                onClick={() => setQuery('')}
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-          <button className="btn primary" onClick={() => onAdd('', 'single')}>
-            <Plus size={16} /> <span className="hide-narrow">{t('dl.add')}</span>
-          </button>
-          <button className="btn" onClick={() => onAdd('', 'batch')} title={t('dl.addBatch')}>
-            <Layers size={15} /> <span className="hide-narrow">{t('dl.addBatch')}</span>
-          </button>
-          <div className="divider" />
-          <button className="btn ghost" title={t('dl.resumeAll')} onClick={() => void run(() => api.downloads.resumeAll())}>
-            <Play size={15} /> <span className="hide-narrow">{t('dl.resumeAll')}</span>
-          </button>
-          <button className="btn ghost" title={t('dl.pauseAll')} onClick={() => void run(() => api.downloads.pauseAll())}>
-            <Pause size={15} /> <span className="hide-narrow">{t('dl.pauseAll')}</span>
-          </button>
-          <button className="btn ghost" disabled={counts.completed === 0} title={t('dl.clearCompleted')} onClick={() => void clearCompletedWithUndo()}>
-            <Inbox size={15} /> <span className="hide-narrow">{t('dl.clearCompleted')}</span>
-          </button>
-          <div className="popover-menu-wrap" ref={viewMenuRef}>
-            <button
-              className={`btn ghost ${showViewMenu ? 'active' : ''}`}
-              title={t('dl.viewOptions')}
-              onClick={() => setShowViewMenu((v) => !v)}
-            >
-              <SlidersHorizontal size={15} />
-              <span className="hide-narrow">{t('dl.viewOptions')}</span>
-            </button>
-            {showViewMenu && (
-              <div className="dropdown-popover">
-                <div className="dropdown-popover-header">{t('dl.groupBy')}</div>
-                {(['date', 'status', 'queue', 'none'] as GroupByOption[]).map((opt) => (
-                  <button
-                    key={opt}
-                    className={`dropdown-popover-item ${groupBy === opt ? 'active' : ''}`}
-                    onClick={() => {
-                      setGroupBy(opt);
-                      try {
-                        localStorage.setItem('grabbit_dl_grouping', opt);
-                      } catch {}
-                      setShowViewMenu(false);
-                    }}
-                  >
-                    <span>{t(`dl.group.${opt}` as MessageKey)}</span>
-                    {groupBy === opt && <span>✓</span>}
-                  </button>
-                ))}
-                <div className="dropdown-popover-divider" />
-                <div className="dropdown-popover-header">{t('dl.density')}</div>
-                {(['comfortable', 'compact'] as DensityOption[]).map((opt) => (
-                  <button
-                    key={opt}
-                    className={`dropdown-popover-item ${density === opt ? 'active' : ''}`}
-                    onClick={() => {
-                      setDensity(opt);
-                      try {
-                        localStorage.setItem('grabbit_dl_density', opt);
-                      } catch {}
-                      setShowViewMenu(false);
-                    }}
-                  >
-                    <span>{opt === 'comfortable' ? t('dl.densityComfortable') : t('dl.densityCompact')}</span>
-                    {density === opt && <span>✓</span>}
-                  </button>
-                ))}
-                <div className="dropdown-popover-divider" />
-                <button
-                  className="dropdown-popover-item"
-                  onClick={() => {
-                    setShowViewMenu(false);
-                    void run(async () => {
-                      const json = await api.downloads.exportList();
-                      await navigator.clipboard.writeText(json);
-                      toast(t('dl.exportedToast', { count: downloads.length }), 'success');
-                    });
-                  }}
-                >
-                  <span>{t('dl.exportList')}</span>
-                </button>
-                <button
-                  className="dropdown-popover-item"
-                  onClick={() => {
-                    setShowViewMenu(false);
-                    void run(async () => {
-                      const text = await navigator.clipboard.readText();
-                      const imported = await api.downloads.importList(text);
-                      toast(t('dl.importedToast', { count: imported.length }), imported.length > 0 ? 'success' : 'info');
-                    });
-                  }}
-                >
-                  <span>{t('dl.importList')}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
+        <GrabView
+          embedded
+          pendingInput={pendingGrabInput ?? null}
+          clipboardLink={clipboardLink ?? null}
+          onConsumePending={() => onConsumePendingGrab?.()}
+          onOpenAddDialog={(url) => onAdd(url, 'single')}
+          onOpenTorrent={(magnet) => onOpenTorrent?.(magnet)}
+          onOpenManualAdd={() => onAdd('', 'single')}
+          onOpenBatchAdd={() => onAdd('', 'batch')}
+          onOpenPatternAdd={() => onAdd('', 'pattern')}
+          onAdded={() => {}}
+        />
 
-        <div className="dl-head-secondary">
-          <div className="queue-dropdown-wrap" ref={queueMenuRef}>
-            <button
-              type="button"
-              className={`queue-menu-trigger ${showQueueMenu ? 'active' : ''}`}
-              onClick={() => setShowQueueMenu((v) => !v)}
-              title={t('queue.title')}
-              aria-haspopup="listbox"
-              aria-expanded={showQueueMenu}
-            >
-              <Layers size={14} className="queue-trigger-icon" />
-              <span className="queue-trigger-prefix">{t('queue.label')}:</span>
-              <span className="queue-trigger-name">
-                {currentQueue ? queueDisplayName(currentQueue) : t('queue.all')}
-              </span>
-              {currentQueue && (
-                <span
-                  className={`queue-dot ${currentQueue.enabled ? 'running' : 'stopped'}`}
-                  title={currentQueue.enabled ? t('queue.start') : t('queue.stop')}
-                />
-              )}
-              <span className="queue-badge">{queueCounts[selectedQueueId] ?? 0}</span>
-              <ChevronDown
-                size={13}
-                className="queue-trigger-chevron"
-                style={{
-                  transform: showQueueMenu ? 'rotate(180deg)' : undefined,
-                  transition: 'transform 0.15s ease',
-                }}
-              />
-            </button>
-
-            {currentQueue && (
-              <div className="queue-quick-controls">
-                <button
-                  type="button"
-                  className={`queue-btn-action ${currentQueue.enabled ? 'running' : ''}`}
-                  title={currentQueue.enabled ? t('queue.stop') : t('queue.start')}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void run(() => (currentQueue.enabled ? api.queues.stop(currentQueue.id) : api.queues.start(currentQueue.id)));
-                  }}
-                >
-                  {currentQueue.enabled ? <Pause size={12} /> : <Play size={12} />}
-                </button>
-                <button
-                  type="button"
-                  className="queue-btn-action"
-                  title={t('queue.edit')}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setQueueModal({ queue: currentQueue });
-                  }}
-                >
-                  <Settings size={12} />
-                </button>
-              </div>
-            )}
-
-            {showQueueMenu && (
-              <div className="queue-dropdown-popover">
-                <div className="queue-popover-header">
-                  <span className="queue-popover-header-title">{t('queue.title')}</span>
-                  <button
-                    type="button"
-                    className="queue-popover-new-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setQueueModal({ queue: null });
-                      setShowQueueMenu(false);
-                    }}
-                  >
-                    <Plus size={11} />
-                    <span>{t('queue.new')}</span>
-                  </button>
-                </div>
-
-                <div
-                  role="button"
-                  tabIndex={0}
-                  className={`queue-dropdown-item ${selectedQueueId === 'all' ? 'active' : ''}`}
-                  onClick={() => {
-                    setSelectedQueueId('all');
-                    setShowQueueMenu(false);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      setSelectedQueueId('all');
-                      setShowQueueMenu(false);
-                    }
-                  }}
-                >
-                  <div className="queue-dropdown-item-left">
-                    <Layers size={14} className="queue-item-icon" />
-                    <span className="queue-dropdown-item-title">{t('queue.all')}</span>
-                  </div>
-                  <div className="queue-dropdown-item-right">
-                    <span className="queue-badge">{queueCounts['all'] ?? 0}</span>
-                    {selectedQueueId === 'all' && <span className="queue-check">✓</span>}
-                  </div>
-                </div>
-
-                <div className="dropdown-popover-divider" />
-
-                <div className="queue-dropdown-list">
-                  {queues.map((q) => {
-                    const isSelected = selectedQueueId === q.id;
-                    return (
-                      <div
-                        key={q.id}
-                        role="button"
-                        tabIndex={0}
-                        className={`queue-dropdown-item ${isSelected ? 'active' : ''}`}
-                        onClick={() => {
-                          setSelectedQueueId(q.id);
-                          setShowQueueMenu(false);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            setSelectedQueueId(q.id);
-                            setShowQueueMenu(false);
-                          }
-                        }}
-                        onDragOver={(e) => {
-                          e.preventDefault();
-                          e.dataTransfer.dropEffect = 'move';
-                        }}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          const draggedId = e.dataTransfer.getData('text/download-id');
-                          if (!draggedId) return;
-                          const toMove = selected.has(draggedId) ? Array.from(selected) : [draggedId];
-                          void run(async () => {
-                            for (const id of toMove) {
-                              await api.queues.moveItem(id, q.id);
-                            }
-                            toast(t('queue.items', { count: toMove.length }), 'info');
-                          });
-                          setShowQueueMenu(false);
-                        }}
-                      >
-                        <div className="queue-dropdown-item-left">
-                          <span
-                            className={`queue-dot ${q.enabled ? 'running' : 'stopped'}`}
-                            title={q.enabled ? t('queue.start') : t('queue.stop')}
-                          />
-                          <span className="queue-dropdown-item-title" title={queueDisplayName(q)}>
-                            {queueDisplayName(q)}
-                          </span>
-                        </div>
-                        <div className="queue-dropdown-item-right" onClick={(e) => e.stopPropagation()}>
-                          <span className="queue-badge">{queueCounts[q.id] ?? 0}</span>
-                          <button
-                            type="button"
-                            className={`queue-btn-action ${q.enabled ? 'running' : ''}`}
-                            title={q.enabled ? t('queue.stop') : t('queue.start')}
-                            onClick={() => {
-                              void run(() => (q.enabled ? api.queues.stop(q.id) : api.queues.start(q.id)));
-                            }}
-                          >
-                            {q.enabled ? <Pause size={12} /> : <Play size={12} />}
-                          </button>
-                          <button
-                            type="button"
-                            className="queue-btn-action"
-                            title={t('queue.edit')}
-                            onClick={() => {
-                              setQueueModal({ queue: q });
-                              setShowQueueMenu(false);
-                            }}
-                          >
-                            <Settings size={12} />
-                          </button>
-                          {isSelected && <span className="queue-check">✓</span>}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div style={{ flex: 1 }} />
-
-          <div className="segmented">
+        {downloads.length > 0 && (
+        <div className="dl-toolbar">
+          <div className="dl-status-tabs" role="tablist">
             {filters.map((f) => (
-              <button key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)}>
-                {t(`filter.${f}` as MessageKey)} <span className="n">{counts[f]}</span>
+              <button
+                key={f}
+                type="button"
+                role="tab"
+                aria-selected={filter === f}
+                className={`dl-status-tab ${filter === f ? 'active' : ''}`}
+                onClick={() => setFilter(f)}
+              >
+                <span>{t(`filter.${f}` as MessageKey)}</span>
+                {(f === 'all' || counts[f] > 0) && <span className="n">{counts[f]}</span>}
               </button>
             ))}
           </div>
+
+          <div style={{ flex: 1 }} />
+
+          <div className="dl-toolbar-controls">
+            {onCategoryChange && (
+              <select
+                className="dl-cat-select"
+                value={category}
+                aria-label={t('nav.categories')}
+                onChange={(e) => onCategoryChange(e.target.value as Category | 'all')}
+              >
+                <option value="all">{t('filter.all')}</option>
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {t(`cat.${c}` as MessageKey)}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <div className="queue-dropdown-wrap" ref={queueMenuRef}>
+              <button
+                type="button"
+                className={`queue-menu-trigger ${showQueueMenu ? 'active' : ''}`}
+                onClick={() => setShowQueueMenu((v) => !v)}
+                title={t('queue.title')}
+                aria-haspopup="listbox"
+                aria-expanded={showQueueMenu}
+              >
+                <Layers size={13} className="queue-trigger-icon" />
+                <span className="queue-trigger-name">
+                  {currentQueue ? queueDisplayName(currentQueue) : t('queue.all')}
+                </span>
+                {currentQueue && (
+                  <span
+                    className={`queue-dot ${currentQueue.enabled ? 'running' : 'stopped'}`}
+                    title={currentQueue.enabled ? t('queue.start') : t('queue.stop')}
+                  />
+                )}
+                <ChevronDown
+                  size={12}
+                  className="queue-trigger-chevron"
+                  style={{
+                    transform: showQueueMenu ? 'rotate(180deg)' : undefined,
+                    transition: 'transform 0.15s ease',
+                  }}
+                />
+              </button>
+
+              {currentQueue && (
+                <div className="queue-quick-controls">
+                  <button
+                    type="button"
+                    className={`queue-btn-action ${currentQueue.enabled ? 'running' : ''}`}
+                    title={currentQueue.enabled ? t('queue.stop') : t('queue.start')}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void run(() => (currentQueue.enabled ? api.queues.stop(currentQueue.id) : api.queues.start(currentQueue.id)));
+                    }}
+                  >
+                    {currentQueue.enabled ? <Pause size={12} /> : <Play size={12} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="queue-btn-action"
+                    title={t('queue.edit')}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setQueueModal({ queue: currentQueue });
+                    }}
+                  >
+                    <Settings size={12} />
+                  </button>
+                </div>
+              )}
+
+              {showQueueMenu && (
+                <div className="queue-dropdown-popover">
+                  <div className="queue-popover-header">
+                    <span className="queue-popover-header-title">{t('queue.title')}</span>
+                    <button
+                      type="button"
+                      className="queue-popover-new-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setQueueModal({ queue: null });
+                        setShowQueueMenu(false);
+                      }}
+                    >
+                      <Plus size={11} />
+                      <span>{t('queue.new')}</span>
+                    </button>
+                  </div>
+
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    className={`queue-dropdown-item ${selectedQueueId === 'all' ? 'active' : ''}`}
+                    onClick={() => {
+                      setSelectedQueueId('all');
+                      setShowQueueMenu(false);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        setSelectedQueueId('all');
+                        setShowQueueMenu(false);
+                      }
+                    }}
+                  >
+                    <div className="queue-dropdown-item-left">
+                      <Layers size={14} className="queue-item-icon" />
+                      <span className="queue-dropdown-item-title">{t('queue.all')}</span>
+                    </div>
+                    <div className="queue-dropdown-item-right">
+                      <span className="queue-badge">{queueCounts['all'] ?? 0}</span>
+                      {selectedQueueId === 'all' && <span className="queue-check">✓</span>}
+                    </div>
+                  </div>
+
+                  <div className="dropdown-popover-divider" />
+
+                  <div className="queue-dropdown-list">
+                    {queues.map((q) => {
+                      const isSelected = selectedQueueId === q.id;
+                      return (
+                        <div
+                          key={q.id}
+                          role="button"
+                          tabIndex={0}
+                          className={`queue-dropdown-item ${isSelected ? 'active' : ''}`}
+                          onClick={() => {
+                            setSelectedQueueId(q.id);
+                            setShowQueueMenu(false);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              setSelectedQueueId(q.id);
+                              setShowQueueMenu(false);
+                            }
+                          }}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const draggedId = e.dataTransfer.getData('text/download-id');
+                            if (!draggedId) return;
+                            const toMove = selected.has(draggedId) ? Array.from(selected) : [draggedId];
+                            void run(async () => {
+                              for (const id of toMove) {
+                                await api.queues.moveItem(id, q.id);
+                              }
+                              toast(t('queue.items', { count: toMove.length }), 'info');
+                            });
+                            setShowQueueMenu(false);
+                          }}
+                        >
+                          <div className="queue-dropdown-item-left">
+                            <span
+                              className={`queue-dot ${q.enabled ? 'running' : 'stopped'}`}
+                              title={q.enabled ? t('queue.start') : t('queue.stop')}
+                            />
+                            <span className="queue-dropdown-item-title" title={queueDisplayName(q)}>
+                              {queueDisplayName(q)}
+                            </span>
+                          </div>
+                          <div className="queue-dropdown-item-right" onClick={(e) => e.stopPropagation()}>
+                            <span className="queue-badge">{queueCounts[q.id] ?? 0}</span>
+                            <button
+                              type="button"
+                              className={`queue-btn-action ${q.enabled ? 'running' : ''}`}
+                              title={q.enabled ? t('queue.stop') : t('queue.start')}
+                              onClick={() => {
+                                void run(() => (q.enabled ? api.queues.stop(q.id) : api.queues.start(q.id)));
+                              }}
+                            >
+                              {q.enabled ? <Pause size={12} /> : <Play size={12} />}
+                            </button>
+                            <button
+                              type="button"
+                              className="queue-btn-action"
+                              title={t('queue.edit')}
+                              onClick={() => {
+                                setQueueModal({ queue: q });
+                                setShowQueueMenu(false);
+                              }}
+                            >
+                              <Settings size={12} />
+                            </button>
+                            {isSelected && <span className="queue-check">✓</span>}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="input-with-icon dl-search-box">
+              <Search size={13} />
+              <input
+                ref={searchInputRef}
+                id="dl-search-input"
+                className="input sm"
+                value={query}
+                placeholder={t('dl.searchPlaceholder')}
+                onChange={(e) => setQuery(e.target.value)}
+                style={query ? { paddingInlineEnd: 24 } : undefined}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="input-clear-btn"
+                  title={t('common.clear')}
+                  onClick={() => setQuery('')}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+
+            {counts.active > 0 && (
+              <button className="btn ghost sm icon" title={t('dl.pauseAll')} onClick={() => void run(() => api.downloads.pauseAll())}>
+                <Pause size={14} />
+              </button>
+            )}
+            {counts.queued > 0 && (
+              <button className="btn ghost sm icon" title={t('dl.resumeAll')} onClick={() => void run(() => api.downloads.resumeAll())}>
+                <Play size={14} />
+              </button>
+            )}
+
+            <div className="popover-menu-wrap" ref={viewMenuRef}>
+              <button
+                className={`btn ghost sm icon ${showViewMenu ? 'active' : ''}`}
+                title={t('dl.viewOptions')}
+                onClick={() => setShowViewMenu((v) => !v)}
+              >
+                <SlidersHorizontal size={14} />
+              </button>
+              {showViewMenu && (
+                <div className="dropdown-popover">
+                  <div className="dropdown-popover-header">{t('dl.groupBy')}</div>
+                  {(['date', 'status', 'queue', 'none'] as GroupByOption[]).map((opt) => (
+                    <button
+                      key={opt}
+                      className={`dropdown-popover-item ${groupBy === opt ? 'active' : ''}`}
+                      onClick={() => {
+                        setGroupBy(opt);
+                        try {
+                          localStorage.setItem('grabbit_dl_grouping', opt);
+                        } catch {}
+                        setShowViewMenu(false);
+                      }}
+                    >
+                      <span>{t(`dl.group.${opt}` as MessageKey)}</span>
+                      {groupBy === opt && <span>✓</span>}
+                    </button>
+                  ))}
+                  <div className="dropdown-popover-divider" />
+                  <div className="dropdown-popover-header">{t('dl.density')}</div>
+                  {(['comfortable', 'compact'] as DensityOption[]).map((opt) => (
+                    <button
+                      key={opt}
+                      className={`dropdown-popover-item ${density === opt ? 'active' : ''}`}
+                      onClick={() => {
+                        setDensity(opt);
+                        try {
+                          localStorage.setItem('grabbit_dl_density', opt);
+                        } catch {}
+                        setShowViewMenu(false);
+                      }}
+                    >
+                      <span>{opt === 'comfortable' ? t('dl.densityComfortable') : t('dl.densityCompact')}</span>
+                      {density === opt && <span>✓</span>}
+                    </button>
+                  ))}
+                  <div className="dropdown-popover-divider" />
+                  {(['added', 'name', 'size', 'progress'] as const).map((col) => (
+                    <button
+                      key={col}
+                      className={`dropdown-popover-item ${sortBy === col ? 'active' : ''}`}
+                      onClick={() => {
+                        toggleSort(col);
+                        setShowViewMenu(false);
+                      }}
+                    >
+                      <span>{t(`dl.col.${col}` as MessageKey)}</span>
+                      {sortBy === col && <span>{sortDir === 'asc' ? '↑' : '↓'}</span>}
+                    </button>
+                  ))}
+                  <div className="dropdown-popover-divider" />
+                  <button
+                    className="dropdown-popover-item"
+                    onClick={() => {
+                      setShowViewMenu(false);
+                      onAdd('', 'batch');
+                    }}
+                  >
+                    <span>{t('dl.addBatch')}</span>
+                  </button>
+                  <button
+                    className="dropdown-popover-item"
+                    disabled={counts.completed === 0}
+                    onClick={() => {
+                      setShowViewMenu(false);
+                      void clearCompletedWithUndo();
+                    }}
+                  >
+                    <span>{t('dl.clearCompleted')}</span>
+                  </button>
+                  <div className="dropdown-popover-divider" />
+                  <button
+                    className="dropdown-popover-item"
+                    onClick={() => {
+                      setShowViewMenu(false);
+                      void run(async () => {
+                        const json = await api.downloads.exportList();
+                        await navigator.clipboard.writeText(json);
+                        toast(t('dl.exportedToast', { count: downloads.length }), 'success');
+                      });
+                    }}
+                  >
+                    <span>{t('dl.exportList')}</span>
+                  </button>
+                  <button
+                    className="dropdown-popover-item"
+                    onClick={() => {
+                      setShowViewMenu(false);
+                      void run(async () => {
+                        const text = await navigator.clipboard.readText();
+                        const imported = await api.downloads.importList(text);
+                        toast(t('dl.importedToast', { count: imported.length }), imported.length > 0 ? 'success' : 'info');
+                      });
+                    }}
+                  >
+                    <span>{t('dl.importList')}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
+        )}
+
+        {(category !== 'all' || selectedQueueId !== 'all' || filter !== 'all' || query.trim() !== '') && (
+          <div className="dl-active-filters">
+            {category !== 'all' && (
+              <button
+                type="button"
+                className="dl-filter-chip"
+                onClick={() => onClearCategory?.()}
+              >
+                <span>{t(`cat.${category}` as MessageKey)}</span>
+                <X size={11} />
+              </button>
+            )}
+            {selectedQueueId !== 'all' && currentQueue && (
+              <button
+                type="button"
+                className="dl-filter-chip"
+                onClick={() => setSelectedQueueId('all')}
+              >
+                <span>{queueDisplayName(currentQueue)}</span>
+                <X size={11} />
+              </button>
+            )}
+            {filter !== 'all' && (
+              <button
+                type="button"
+                className="dl-filter-chip"
+                onClick={() => setFilter('all')}
+              >
+                <span>{t(`filter.${filter}` as MessageKey)}</span>
+                <X size={11} />
+              </button>
+            )}
+            {query.trim() !== '' && (
+              <button
+                type="button"
+                className="dl-filter-chip"
+                onClick={() => setQuery('')}
+              >
+                <span>“{query.trim()}”</span>
+                <X size={11} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="dl-filter-reset"
+              onClick={() => {
+                onClearCategory?.();
+                setSelectedQueueId('all');
+                setFilter('all');
+                setQuery('');
+              }}
+            >
+              {t('common.clear')}
+            </button>
+          </div>
+        )}
 
         <DownloadsHeroStrip
           summary={queueSummary}
           counts={counts}
-          filter={filter}
-          onFilter={setFilter}
         />
       </div>
 
@@ -1054,90 +1177,62 @@ export function DownloadsView({
         onMouseDown={(e) => e.target === tableRef.current && setSelected(new Set())}
       >
         {visible.length === 0 ? (
-          <div className="empty">
-            <div className="icon-circle">
-              <Download size={28} />
+          downloads.length > 0 && (category !== 'all' || selectedQueueId !== 'all' || filter !== 'all' || query.trim() !== '') ? (
+            <div className="empty">
+              <div className="icon-circle">
+                <Search size={26} />
+              </div>
+              <h3>{t('dl.empty')}</h3>
+              <p className="muted">
+                {language === 'fa'
+                  ? 'هیچ دانلودی با فیلترهای فعال مطابقت ندارد.'
+                  : 'No downloads match your active filters.'}
+              </p>
+              <button
+                type="button"
+                className="btn primary"
+                style={{ marginTop: 12 }}
+                onClick={() => {
+                  onClearCategory?.();
+                  setSelectedQueueId('all');
+                  setFilter('all');
+                  setQuery('');
+                }}
+              >
+                <X size={14} /> {t('common.clear')}
+              </button>
             </div>
-            <h3>{t('dl.empty')}</h3>
-            <p>{t('dl.emptyHint')}</p>
-            <div className="empty-starter-grid">
-              <button type="button" className="card starter-card" onClick={() => onAdd('', 'single')}>
-                <Plus size={18} />
-                <b>{t('dl.add')}</b>
-              </button>
-              <button type="button" className="card starter-card" onClick={() => onAdd('', 'batch')}>
-                <Layers size={18} />
-                <b>{t('dl.addBatch')}</b>
-              </button>
-              <button type="button" className="card starter-card" onClick={() => onAdd('', 'pattern')}>
-                <Zap size={18} />
-                <b>{t('add.modePattern')}</b>
-              </button>
-              {onGoGrab && (
-                <button type="button" className="card starter-card" onClick={onGoGrab}>
-                  <Music size={18} />
-                  <b>{t('nav.grab')}</b>
+          ) : (
+            <div className="empty">
+              <div className="icon-circle">
+                <Download size={28} />
+              </div>
+              <h3>{t('dl.empty')}</h3>
+              <p>{t('dl.emptyHint')}</p>
+              <div className="empty-minimal-actions">
+                <button type="button" className="btn primary" onClick={() => onAdd('', 'single')}>
+                  <Plus size={15} />
+                  <span>{t('dl.add')}</span>
                 </button>
-              )}
+                {onGoGrab && (
+                  <button type="button" className="btn" onClick={onGoGrab}>
+                    <Music size={15} />
+                    <span>{t('nav.grab')}</span>
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
+          )
         ) : (
-          <table
-            className={`dl-table ${density === 'compact' ? 'compact' : ''}`}
+          <div
+            className={`dl-list ${density === 'compact' ? 'compact' : ''} ${selected.size > 0 ? 'has-selection' : ''}`}
             role="grid"
             aria-label={category === 'all' ? t('dl.title') : t(`cat.${category}` as MessageKey)}
           >
-            <colgroup>
-              <col style={{ width: 38 }} />
-              <col />
-              <col style={{ width: 140 }} />
-              <col style={{ width: 200 }} />
-              <col style={{ width: 104 }} />
-              <col style={{ width: 92 }} />
-              <col style={{ width: 96 }} className="hide-narrow" />
-              <col style={{ width: 112 }} />
-            </colgroup>
-            <thead>
-              <tr role="row">
-                <th role="columnheader" className="check-col">
-                  <input
-                    type="checkbox"
-                    checked={isAllSelected}
-                    ref={(el) => {
-                      if (el) el.indeterminate = isPartiallySelected;
-                    }}
-                    onChange={toggleSelectAll}
-                    aria-label={t('dl.selectAll')}
-                    title={isAllSelected ? t('dl.deselectAll') : t('dl.selectAll')}
-                  />
-                </th>
-                <th role="columnheader" className="sortable" onClick={() => toggleSort('name')}>
-                  {t('dl.col.name')} {sortBy === 'name' && <span className="sort-arrow">{sortDir === 'asc' ? '↑' : '↓'}</span>}
-                </th>
-                <th role="columnheader" className="sortable" onClick={() => toggleSort('size')}>
-                  {t('dl.col.size')} {sortBy === 'size' && <span className="sort-arrow">{sortDir === 'asc' ? '↑' : '↓'}</span>}
-                </th>
-                <th role="columnheader" className="sortable" onClick={() => toggleSort('progress')}>
-                  {t('dl.col.progress')} {sortBy === 'progress' && <span className="sort-arrow">{sortDir === 'asc' ? '↑' : '↓'}</span>}
-                </th>
-                <th role="columnheader" className="sortable" onClick={() => toggleSort('speed')}>
-                  {t('dl.col.speed')} {sortBy === 'speed' && <span className="sort-arrow">{sortDir === 'asc' ? '↑' : '↓'}</span>}
-                </th>
-                <th role="columnheader">{t('dl.col.eta')}</th>
-                <th role="columnheader" className="hide-narrow sortable" onClick={() => toggleSort('added')}>
-                  {t('dl.col.added')} {sortBy === 'added' && <span className="sort-arrow">{sortDir === 'asc' ? '↑' : '↓'}</span>}
-                </th>
-                <th role="columnheader" />
-              </tr>
-            </thead>
-            <tbody role="rowgroup">
+            <div role="rowgroup">
               {groupBy === 'none' ? (
                 <>
-                  {rows.start > 0 && (
-                    <tr className="dl-spacer" aria-hidden="true">
-                      <td colSpan={8} style={{ height: rows.start * rowHeight }} />
-                    </tr>
-                  )}
+                  {rows.start > 0 && <div className="dl-spacer" aria-hidden="true" style={{ height: rows.start * rowHeight }} />}
                   {visible.slice(rows.start, rows.end).map((item) => (
                     <DownloadRow
                       key={item.id}
@@ -1152,69 +1247,63 @@ export function DownloadsView({
                     />
                   ))}
                   {rows.end < visible.length && (
-                    <tr className="dl-spacer" aria-hidden="true">
-                      <td colSpan={8} style={{ height: (visible.length - rows.end) * rowHeight }} />
-                    </tr>
+                    <div className="dl-spacer" aria-hidden="true" style={{ height: (visible.length - rows.end) * rowHeight }} />
                   )}
                 </>
               ) : (
                 <>
                   {groupedVirtual.topHeight > 0 && (
-                    <tr className="dl-spacer" aria-hidden="true">
-                      <td colSpan={8} style={{ height: groupedVirtual.topHeight }} />
-                    </tr>
+                    <div className="dl-spacer" aria-hidden="true" style={{ height: groupedVirtual.topHeight }} />
                   )}
                   {flatGroupedRows.slice(groupedVirtual.start, groupedVirtual.end).map((entry) => {
                     if (entry.kind === 'group') {
                       const grp = entry.group;
                       const isCollapsed = entry.isCollapsed;
                       return (
-                        <tr key={`group-${grp.id}`} className="group-header-row" role="row">
-                          <td colSpan={8}>
-                            <div className="group-header-content">
-                              <button
-                                type="button"
-                                className="group-collapse-btn"
-                                onClick={() => toggleGroupCollapse(grp.id)}
-                              >
-                                {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                                <span>{grp.title}</span>
-                                <span className="group-count-pill">{grp.items.length}</span>
-                                {grp.totalBytes > 0 && (
-                                  <span className="group-size-pill">({formatBytes(grp.totalBytes, language)})</span>
-                                )}
-                              </button>
-                              <div className="group-actions">
-                                {grp.items.some(canResume) && (
-                                  <button
-                                    type="button"
-                                    className="btn ghost xs"
-                                    title={t('dl.resume')}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      void run(() => api.downloads.resume(grp.items.filter(canResume).map((i) => i.id)));
-                                    }}
-                                  >
-                                    <Play size={12} />
-                                  </button>
-                                )}
-                                {grp.items.some(canPause) && (
-                                  <button
-                                    type="button"
-                                    className="btn ghost xs"
-                                    title={t('dl.pause')}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      void run(() => api.downloads.pause(grp.items.filter(canPause).map((i) => i.id)));
-                                    }}
-                                  >
-                                    <Pause size={12} />
-                                  </button>
-                                )}
-                              </div>
+                        <div key={`group-${grp.id}`} className="dl-group-header" role="row">
+                          <div className="group-header-content">
+                            <button
+                              type="button"
+                              className="group-collapse-btn"
+                              onClick={() => toggleGroupCollapse(grp.id)}
+                            >
+                              {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                              <span>{grp.title}</span>
+                              <span className="group-count-pill">{grp.items.length}</span>
+                              {grp.totalBytes > 0 && (
+                                <span className="group-size-pill">{formatBytes(grp.totalBytes, language)}</span>
+                              )}
+                            </button>
+                            <div className="group-actions">
+                              {grp.items.some(canResume) && (
+                                <button
+                                  type="button"
+                                  className="btn ghost xs"
+                                  title={t('dl.resume')}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void run(() => api.downloads.resume(grp.items.filter(canResume).map((i) => i.id)));
+                                  }}
+                                >
+                                  <Play size={12} />
+                                </button>
+                              )}
+                              {grp.items.some(canPause) && (
+                                <button
+                                  type="button"
+                                  className="btn ghost xs"
+                                  title={t('dl.pause')}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void run(() => api.downloads.pause(grp.items.filter(canPause).map((i) => i.id)));
+                                  }}
+                                >
+                                  <Pause size={12} />
+                                </button>
+                              )}
                             </div>
-                          </td>
-                        </tr>
+                          </div>
+                        </div>
                       );
                     }
                     const item = entry.item;
@@ -1233,14 +1322,12 @@ export function DownloadsView({
                     );
                   })}
                   {groupedVirtual.bottomHeight > 0 && (
-                    <tr className="dl-spacer" aria-hidden="true">
-                      <td colSpan={8} style={{ height: groupedVirtual.bottomHeight }} />
-                    </tr>
+                    <div className="dl-spacer" aria-hidden="true" style={{ height: groupedVirtual.bottomHeight }} />
                   )}
                 </>
               )}
-            </tbody>
-          </table>
+            </div>
+          </div>
         )}
       </div>
 
@@ -1419,6 +1506,37 @@ export function DownloadsView({
           }}
         />
       )}
+      <footer className="dl-statusbar">
+        <div className="dl-statusbar-left">
+          <span>{t('queue.items', { count: queueSummary.total })}</span>
+          {queueSummary.receivedBytes > 0 && (
+            <>
+              <span className="dl-statusbar-sep">·</span>
+              <span>{formatBytes(queueSummary.receivedBytes, language)}</span>
+            </>
+          )}
+        </div>
+        <div className="dl-statusbar-right">
+          <button
+            type="button"
+            className={`dl-statusbar-btn ${currentLimit > 0 ? 'limited' : ''}`}
+            title={t('set.speedLimit')}
+            onClick={() => {
+              const nextLimit = currentLimit > 0 ? 0 : lastLimitRef.current || 500;
+              void run(() => updateSettings({ globalSpeedLimitKBps: nextLimit }));
+            }}
+          >
+            <Gauge size={12} />
+            <span>
+              {currentLimit > 0
+                ? `${currentLimit} KB/s`
+                : language === 'fa'
+                  ? 'سرعت نامحدود'
+                  : 'Unlimited'}
+            </span>
+          </button>
+        </div>
+      </footer>
     </div>
   );
 }

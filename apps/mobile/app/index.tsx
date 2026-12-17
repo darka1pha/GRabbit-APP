@@ -344,10 +344,15 @@ export default function HomeScreen() {
               accessibilityState={{ selected: isActive }}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <View>
+              <View
+                style={[
+                  styles.navIconPill,
+                  isActive && { backgroundColor: colors.accentSubtle },
+                ]}
+              >
                 <Ionicons
                   name={isActive ? tab.activeIcon : tab.idleIcon}
-                  size={22}
+                  size={21}
                   color={isActive ? colors.accent : colors.textSecondary}
                 />
                 {'badge' in tab && tab.badge > 0 && (
@@ -431,6 +436,13 @@ const styles = StyleSheet.create({
     gap: 3,
     minWidth: 64,
     minHeight: 44,
+  },
+  navIconPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   navLabel: {
     fontSize: 11,

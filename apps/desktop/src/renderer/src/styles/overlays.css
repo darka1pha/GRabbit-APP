@@ -3,11 +3,12 @@
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(10, 12, 20, 0.45);
+  background: rgba(7, 9, 15, 0.56);
+  backdrop-filter: blur(8px);
   display: grid;
   place-items: center;
   z-index: 50;
-  animation: fade 0.12s ease;
+  animation: fade 0.14s ease;
   padding: 20px;
 }
 .modal {
@@ -15,10 +16,10 @@
   max-height: calc(100vh - 80px);
   overflow-y: auto;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
   box-shadow: var(--shadow-lg);
-  animation: pop 0.14s ease;
+  animation: pop 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .modal.sm {
   width: min(440px, 100%);
@@ -30,16 +31,19 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 16px 20px 6px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--border);
 }
 .modal-head h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: 16.5px;
   font-family: var(--font-display);
+  font-weight: 650;
+  letter-spacing: -0.015em;
   flex: 1;
 }
 .modal-body {
-  padding: 10px 20px 16px;
+  padding: 16px 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -48,7 +52,9 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding: 12px 20px 18px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
 }
 @keyframes fade {
   from {
@@ -57,7 +63,7 @@
 }
 @keyframes pop {
   from {
-    transform: scale(0.97);
+    transform: scale(0.96) translateY(6px);
     opacity: 0;
   }
 }
@@ -65,13 +71,14 @@
 .context-menu {
   position: fixed;
   z-index: 60;
-  min-width: 210px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  min-width: 215px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
   box-shadow: var(--shadow);
   padding: 5px;
-  animation: fade 0.08s ease;
+  animation: pop 0.12s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .context-menu button {
   display: flex;
@@ -81,10 +88,11 @@
   border: none;
   background: none;
   padding: 7px 10px;
-  border-radius: 6px;
+  border-radius: 7px;
   cursor: pointer;
   text-align: start;
   font-size: 13px;
+  transition: background-color 0.1s ease, color 0.1s ease;
 }
 .context-menu button:hover:not(:disabled) {
   background: var(--surface-2);
@@ -95,6 +103,9 @@
 }
 .context-menu button.danger {
   color: var(--danger);
+}
+.context-menu button.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
 }
 .context-menu hr {
   border: none;
@@ -122,12 +133,22 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px 10px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  padding: 11px 14px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
   box-shadow: var(--shadow);
-  animation: pop 0.15s ease;
+  animation: pop 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.toast.success {
+  border-inline-start: 3px solid var(--success);
+}
+.toast.error {
+  border-inline-start: 3px solid var(--danger);
+}
+.toast.info {
+  border-inline-start: 3px solid var(--accent);
 }
 .toast .grow {
   flex: 1;

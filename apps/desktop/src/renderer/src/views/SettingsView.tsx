@@ -8,11 +8,27 @@ import { QRCodeModal } from '../components/QRCodeModal';
 import { playCompletionChime } from '../utils/sound';
 import { formatScheduleCountdown, getScheduleWindowState, type ScheduleLike } from '../utils/schedule';
 
+type SettingsTab = 'general' | 'downloads' | 'media' | 'automation' | 'bridge' | 'system';
+
+const SECTION_TO_TAB: Record<string, SettingsTab> = {
+  'sec-general': 'general',
+  'sec-downloads': 'downloads',
+  'sec-network': 'downloads',
+  'sec-torrents': 'downloads',
+  'sec-media': 'media',
+  'sec-automation': 'automation',
+  'sec-extension': 'bridge',
+  'sec-tools': 'system',
+  'sec-updates': 'system',
+};
+
 const SettingsSearchContext = createContext<{
   query: string;
+  activeTab: SettingsTab;
   reportMatch(id: string, matched: boolean): void;
 }>({
   query: '',
+  activeTab: 'general',
   reportMatch: () => {},
 });
 
@@ -24,13 +40,13 @@ const SectionFilterContext = createContext<{
   reportChild: () => {},
 });
 
-function Section({ id, title, icon, children }: { id?: string; title: string; icon: ReactNode; children: ReactNode }) {
-  const { query, reportMatch } = useContext(SettingsSearchContext);
+function Section({ id, tab, title, icon, children }: { id?: string; tab: SettingsTab; title: string; icon: ReactNode; children: ReactNode }) {
+  const { query, activeTab, reportMatch } = useContext(SettingsSearchContext);
   const sectionId = useId();
   const [matchedChildren, setMatchedChildren] = useState<Set<string>>(() => new Set());
   const q = query.trim().toLowerCase();
   const sectionMatches = !q || title.toLowerCase().includes(q);
-  const visible = sectionMatches || matchedChildren.size > 0;
+  const visible = q ? sectionMatches || matchedChildren.size > 0 : tab === activeTab;
 
   const reportChild = useCallback((childId: string, matched: boolean) => {
     setMatchedChildren((prev) => {
@@ -181,6 +197,7 @@ export function SettingsView({
   const [newRuleDomain, setNewRuleDomain] = useState('');
   const [newRuleConns, setNewRuleConns] = useState('4');
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [showQrModal, setShowQrModal] = useState(false);
   const [matchedSections, setMatchedSections] = useState<Set<string>>(() => new Set());
   const [nowTick, setNowTick] = useState(() => new Date());
@@ -196,12 +213,17 @@ export function SettingsView({
     });
   }, []);
 
-  const searchCtx = useMemo(() => ({ query: searchQuery, reportMatch }), [searchQuery, reportMatch]);
+  const searchCtx = useMemo(
+    () => ({ query: searchQuery, activeTab, reportMatch }),
+    [searchQuery, activeTab, reportMatch]
+  );
 
   useEffect(() => {
     if (initialSection) {
+      const targetId = initialSection.startsWith('sec-') ? initialSection : `sec-${initialSection}`;
+      const mappedTab = SECTION_TO_TAB[targetId];
+      if (mappedTab) setActiveTab(mappedTab);
       const timer = setTimeout(() => {
-        const targetId = initialSection.startsWith('sec-') ? initialSection : `sec-${initialSection}`;
         document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         onSectionConsumed?.();
       }, 100);
@@ -288,57 +310,68 @@ export function SettingsView({
     }
   };
 
+  const settingsTabs: Array<{ id: SettingsTab; label: string; icon: ReactNode }> = [
+    { id: 'general', label: t('set.general'), icon: <Settings size={15} /> },
+    { id: 'downloads', label: t('set.downloads'), icon: <Download size={15} /> },
+    { id: 'media', label: t('set.media'), icon: <Music size={15} /> },
+    { id: 'automation', label: t('set.automation'), icon: <Zap size={15} /> },
+    { id: 'bridge', label: t('status.rpcBridge'), icon: <Radio size={15} /> },
+    { id: 'system', label: t('set.tools'), icon: <Wrench size={15} /> },
+  ];
+
   return (
     <div className="page">
-      <div className="page-narrow">
-        <div className="page-header" style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div className="row" style={{ alignItems: 'center', gap: 14 }}>
-            <h1>{t('set.title')}</h1>
-            <div className="input-with-icon" style={{ width: 220 }}>
-              <Search size={14} />
-              <input
-                className="input sm"
-                value={searchQuery}
-                placeholder={t('set.searchSettings')}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                style={searchQuery ? { paddingInlineEnd: 24 } : undefined}
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  className="input-clear-btn"
-                  title={t('common.clear')}
-                  onClick={() => setSearchQuery('')}
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="settings-jumpbar">
-            {[
-              { id: 'sec-general', label: t('set.general') },
-              { id: 'sec-downloads', label: t('set.downloads') },
-              { id: 'sec-automation', label: t('set.automation') },
-              { id: 'sec-media', label: t('set.media') },
-              { id: 'sec-extension', label: t('status.rpcBridge') },
-              { id: 'sec-tools', label: t('set.tools') },
-              { id: 'sec-updates', label: t('set.appUpdates') },
-            ].map((item) => (
+      <div className="settings-page-wrap">
+        <div className="page-header settings-top-header">
+          <h1>{t('set.title')}</h1>
+          <div className="input-with-icon" style={{ width: 260 }}>
+            <Search size={14} />
+            <input
+              className="input sm"
+              value={searchQuery}
+              placeholder={t('set.searchSettings')}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              style={searchQuery ? { paddingInlineEnd: 24 } : undefined}
+            />
+            {searchQuery && (
               <button
-                key={item.id}
                 type="button"
-                className="settings-jump-pill"
-                onClick={() => document.getElementById(item.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                className="input-clear-btn"
+                title={t('common.clear')}
+                onClick={() => setSearchQuery('')}
               >
-                {item.label}
+                <X size={12} />
               </button>
-            ))}
+            )}
           </div>
         </div>
 
+        <div className="settings-shell">
+          <aside className="settings-nav" role="tablist" aria-label={t('set.title')}>
+            {settingsTabs.map((tab) => {
+              const isSelected = !searchQuery.trim() && activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  className={`settings-nav-item ${isSelected ? 'active' : ''}`}
+                  onClick={() => {
+                    setSearchQuery('');
+                    setActiveTab(tab.id);
+                  }}
+                >
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </aside>
+
+          <div className="settings-content">
         <SettingsSearchContext.Provider value={searchCtx}>
-        <Section id="sec-general" title={t('set.general')} icon={<Settings size={15} />}>
+        <Section id="sec-general" tab="general" title={t('set.general')} icon={<Settings size={15} />}>
           <Setting label={t('set.language')}>
             <div className="segmented">
               {(['en', 'fa'] as Language[]).map((l) => (
@@ -372,7 +405,7 @@ export function SettingsView({
           </Setting>
         </Section>
 
-        <Section title={t('set.windowsIntegration')} icon={<AppWindow size={15} />}>
+        <Section tab="general" title={t('set.windowsIntegration')} icon={<AppWindow size={15} />}>
           <Setting label={t('set.startOnBoot')} hint={t('set.startOnBootHint')}>
             <Switch checked={s.startOnBoot} onChange={(v) => void save({ startOnBoot: v })} />
           </Setting>
@@ -386,7 +419,7 @@ export function SettingsView({
           </Setting>
         </Section>
 
-        <Section id="sec-downloads" title={t('set.downloads')} icon={<Download size={15} />}>
+        <Section id="sec-downloads" tab="downloads" title={t('set.downloads')} icon={<Download size={15} />}>
           <Setting label={t('set.folder')} hint={s.downloadDir}>
             <button
               className="btn"
@@ -506,7 +539,7 @@ export function SettingsView({
           )}
         </Section>
 
-        <Section id="sec-automation" title={t('set.automation')} icon={<Zap size={15} />}>
+        <Section id="sec-automation" tab="automation" title={t('set.automation')} icon={<Zap size={15} />}>
           <Setting label={t('set.presets')}>
             <div className="settings-presets-row">
               <button
@@ -580,7 +613,7 @@ export function SettingsView({
           </Setting>
         </Section>
 
-        <Section id="sec-network" title={t('set.network')} icon={<Globe size={15} />}>
+        <Section id="sec-network" tab="downloads" title={t('set.network')} icon={<Globe size={15} />}>
           <Setting label={t('set.proxy')} hint={t('set.proxyHint')}>
             <LazyInput className="mono" value={s.proxy} placeholder="http://127.0.0.1:8080" onSave={(v) => void save({ proxy: v })} />
           </Setting>
@@ -643,7 +676,7 @@ export function SettingsView({
           </Setting>
         </Section>
 
-        <Section id="sec-torrents" title={t('set.torrents')} icon={<Magnet size={15} />}>
+        <Section id="sec-torrents" tab="downloads" title={t('set.torrents')} icon={<Magnet size={15} />}>
           <Setting label={t('set.seedRatio')} hint={t('set.seedRatioHint')}>
             <select
               className="select"
@@ -674,7 +707,7 @@ export function SettingsView({
           </Setting>
         </Section>
 
-        <Section id="sec-media" title={t('set.media')} icon={<Music size={15} />}>
+        <Section id="sec-media" tab="media" title={t('set.media')} icon={<Music size={15} />}>
           <Setting label={t('set.audioFormat')}>
             <div className="segmented">
               {(['mp3', 'm4a'] as const).map((f) => (
@@ -803,6 +836,7 @@ export function SettingsView({
 
         <Section
           id="sec-extension"
+          tab="bridge"
           title={language === 'fa' ? 'پل ارتباطی محلی و موبایل' : 'Local & Mobile Companion Bridge'}
           icon={<Radio size={15} />}
         >
@@ -920,7 +954,7 @@ export function SettingsView({
           )}
         </Section>
 
-        <Section id="sec-tools" title={t('set.tools')} icon={<Wrench size={15} />}>
+        <Section id="sec-tools" tab="system" title={t('set.tools')} icon={<Wrench size={15} />}>
           {(['ytdlp', 'ffmpeg', 'ffprobe', 'aria2'] as const).map((key) => {
             const info = tools?.[key];
             const label = { ytdlp: 'yt-dlp', ffmpeg: 'FFmpeg', ffprobe: 'FFprobe', aria2: 'aria2' }[key];
@@ -1011,7 +1045,7 @@ export function SettingsView({
           </Setting>
         </Section>
 
-        <Section id="sec-updates" title={t('set.appUpdates')} icon={<ArrowUpCircle size={15} />}>
+        <Section id="sec-updates" tab="system" title={t('set.appUpdates')} icon={<ArrowUpCircle size={15} />}>
           <Setting label={`GRabbit ${tools?.appVersion ? `v${tools.appVersion}` : ''}`}>
             {checkingUpdates ? (
               <span className="badge info">
@@ -1084,7 +1118,7 @@ export function SettingsView({
           </Setting>
         </Section>
 
-        <Section title={t('set.about')} icon={<Info size={15} />}>
+        <Section tab="system" title={t('set.about')} icon={<Info size={15} />}>
           <Setting label={`GRabbit ${tools?.appVersion ?? ''}`} hint={t('set.aboutText')}>
             <span />
           </Setting>
@@ -1096,6 +1130,8 @@ export function SettingsView({
           </div>
         )}
         </SettingsSearchContext.Provider>
+          </div>
+        </div>
 
         {showQrModal && tools?.lanIp && (
           <QRCodeModal

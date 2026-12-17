@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Activity, HardDriveDownload } from 'lucide-react';
-import { useI18n, type MessageKey } from '../../i18n';
+import { HardDriveDownload } from 'lucide-react';
+import { useI18n } from '../../i18n';
 import { type DownloadSummary, formatBytes, formatPercent, formatSpeed } from '../../format';
 import { useDownloadsAggregate } from '../../downloads-store';
 import { ProgressBar } from '../../components/ui';
@@ -9,24 +9,15 @@ import type { StatusFilter } from './model';
 
 const HISTORY_LIMIT = 24;
 
-interface BreakdownFilter {
-  key: Exclude<StatusFilter, 'all'>;
-  labelKey: MessageKey;
-  count: number;
-  tone: 'accent' | 'warning' | 'success' | 'danger';
-}
-
-/** Live throughput, overall progress, and clickable status overview tiles for the Downloads header. */
+/** Live throughput & overall progress strip: expands when active, collapses to a slim summary when idle. */
 export function DownloadsHeroStrip({
   summary,
   counts,
-  filter,
-  onFilter,
 }: {
   summary: DownloadSummary;
   counts: Record<StatusFilter, number>;
-  filter: StatusFilter;
-  onFilter(next: StatusFilter): void;
+  filter?: StatusFilter;
+  onFilter?: (next: StatusFilter) => void;
 }) {
   const { t, language } = useI18n();
   const aggregate = useDownloadsAggregate();
@@ -48,27 +39,24 @@ export function DownloadsHeroStrip({
     return () => clearInterval(timer);
   }, [isLive, aggregate.speed]);
 
+  if (!isLive) {
+    return null;
+  }
+
   const progressFraction =
-    aggregate.percent !== null && isLive
+    aggregate.percent !== null
       ? Math.max(0, Math.min(1, aggregate.percent / 100))
       : summary.overallProgress;
 
-  const breakdown: BreakdownFilter[] = [
-    { key: 'active', labelKey: 'filter.active', count: counts.active, tone: 'accent' },
-    { key: 'queued', labelKey: 'filter.queued', count: counts.queued, tone: 'warning' },
-    { key: 'completed', labelKey: 'filter.completed', count: counts.completed, tone: 'success' },
-    { key: 'failed', labelKey: 'filter.failed', count: counts.failed, tone: 'danger' },
-  ];
-
   return (
-    <div className="dl-hero-strip">
-      <div className={`dl-hero-card throughput ${isLive ? 'is-live' : ''}`}>
+    <div className="dl-hero-strip dl-hero-strip-live">
+      <div className="dl-hero-card throughput is-live">
         <div className="dl-hero-top">
           <span className="dl-hero-label">
-            <span className={`live-stat-dot ${isLive ? 'pulsing' : ''}`} />
+            <span className="live-stat-dot pulsing" />
             {t('dl.summary.throughput')}
           </span>
-          <span className={`dl-hero-badge ${isLive ? 'accent' : ''}`}>
+          <span className="dl-hero-badge accent">
             {t('dl.active', { count: activeCount })}
           </span>
         </div>
@@ -76,10 +64,10 @@ export function DownloadsHeroStrip({
           <div className="dl-hero-value">{formatSpeed(currentSpeed, language) || '0 B/s'}</div>
           <Sparkline
             data={speedHistory}
-            width={88}
+            width={108}
             height={24}
-            stroke={isLive ? 'var(--accent)' : 'var(--border-strong)'}
-            fill={isLive ? 'var(--accent-soft)' : 'transparent'}
+            stroke="var(--accent)"
+            fill="var(--accent-soft)"
           />
         </div>
       </div>
@@ -106,33 +94,6 @@ export function DownloadsHeroStrip({
             state={counts.active === 0 && progressFraction >= 1 ? 'done' : undefined}
           />
         )}
-      </div>
-
-      <div className="dl-hero-card breakdown">
-        <div className="dl-hero-top">
-          <span className="dl-hero-label">
-            <Activity size={13} />
-            {t('dl.group.status')}
-          </span>
-          <span className="small muted">{t('queue.items', { count: summary.total })}</span>
-        </div>
-        <div className="dl-breakdown-grid">
-          {breakdown.map((b) => {
-            const active = filter === b.key;
-            return (
-              <button
-                key={b.key}
-                type="button"
-                className={`dl-breakdown-pill ${b.tone} ${active ? 'active' : ''}`}
-                onClick={() => onFilter(active ? 'all' : b.key)}
-              >
-                <span className="dl-breakdown-dot" />
-                <span className="dl-breakdown-name">{t(b.labelKey)}</span>
-                <b className="dl-breakdown-num">{b.count}</b>
-              </button>
-            );
-          })}
-        </div>
       </div>
     </div>
   );

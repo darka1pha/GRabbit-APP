@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { Clock, ExternalLink, FolderOpen, Link, Pause, Play, RotateCw, Smartphone, Trash2 } from 'lucide-react';
+import { CheckCircle2, Clock, ExternalLink, FolderOpen, Link, Pause, Play, RotateCw, Smartphone, Trash2 } from 'lucide-react';
 import type { DownloadItem } from '../../../../shared/types';
 import { errorText, useI18n, type MessageKey } from '../../i18n';
 import { formatBytes, formatDate, formatEta, formatPercent, formatSpeed, getStatusTone } from '../../format';
@@ -148,7 +148,7 @@ export const DownloadRow = memo(function DownloadRow({
           : '—';
 
   return (
-    <tr
+    <div
       role="row"
       aria-selected={selected}
       tabIndex={isFocused ? 0 : -1}
@@ -158,14 +158,21 @@ export const DownloadRow = memo(function DownloadRow({
       onDragOver={(e) => actions.dragOver?.(e, item)}
       onDrop={(e) => actions.drop?.(e, item)}
       onDragEnd={() => actions.dragEnd?.()}
-      className={`dl-row${selected ? ' selected' : ''}${dropPosition ? ` drop-${dropPosition}` : ''}`}
+      className={`dl-item${selected ? ' selected' : ''}${dropPosition ? ` drop-${dropPosition}` : ''}${_density === 'compact' ? ' compact' : ''}`}
       onMouseDown={onClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
     >
-      <td
+      {active && f > 0 && (
+        <div
+          className="dl-item-ambient-fill"
+          style={{ width: `${Math.min(100, Math.max(0, f * 100))}%` }}
+          aria-hidden="true"
+        />
+      )}
+      <div
         role="gridcell"
-        className="check-cell"
+        className="dl-item-check"
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
@@ -175,40 +182,61 @@ export const DownloadRow = memo(function DownloadRow({
           onChange={() => actions.toggleSelect?.(item)}
           aria-label={title}
         />
-      </td>
-      <td role="gridcell">
-        <div className="name-cell">
-          <FileIcon item={item} />
-          <div className="name-text">
-            <span className="n" title={title}>
+      </div>
+
+      <div role="gridcell" className="dl-item-main">
+        <FileIcon item={item} />
+        <div className="dl-item-text">
+          <div className="dl-item-title-row">
+            <span className="dl-item-title" title={title}>
               {title}
             </span>
-            <span className="s">
+          </div>
+          <div className="dl-item-sub">
+            {item.status !== 'completed' ? (
               <span className={`status-badge ${statusTone}`}>
                 <span className={`status-dot ${item.status}`} />
                 {statusLabel}
               </span>
-              {queueName && <span className="queue-tag">{queueName}</span>}
-              {detailMeta && <span className="row-detail-meta">{detailMeta}</span>}
-            </span>
+            ) : (
+              <span className="dl-item-done-dot" title={statusLabel}>
+                <CheckCircle2 size={12} />
+              </span>
+            )}
+            <span className="dl-item-size">{size}</span>
+            {queueName && item.status !== 'completed' && <span className="queue-tag">{queueName}</span>}
+            {detailMeta && <span className="row-detail-meta">{detailMeta}</span>}
           </div>
         </div>
-      </td>
-      <td role="gridcell" className="small">{size}</td>
-      <td role="gridcell">
-        <div className="progress-cell">
-          <ProgressBar
-            value={f * 100}
-            indeterminate={(item.status === 'starting' || item.status === 'processing') && f === 0}
-            state={item.status === 'paused' ? 'paused' : item.status === 'completed' ? 'done' : item.status === 'error' ? 'error' : undefined}
-          />
-          <span className="pct">{formatPercent(f, language)}</span>
-        </div>
-      </td>
-      <td role="gridcell" className="small">{active ? formatSpeed(item.speed, language) : ''}</td>
-      <td role="gridcell" className="small">{active ? formatEta(item.eta, language) : ''}</td>
-      <td role="gridcell" className="small muted hide-narrow">{formatDate(item.createdAt, language)}</td>
-      <td role="gridcell">
+      </div>
+
+      <div role="gridcell" className="dl-item-right">
+        {item.status !== 'completed' ? (
+          <div className="dl-item-progress">
+            <div className="progress-cell">
+              <ProgressBar
+                value={f * 100}
+                indeterminate={(item.status === 'starting' || item.status === 'processing') && f === 0}
+                state={item.status === 'paused' ? 'paused' : item.status === 'error' ? 'error' : undefined}
+              />
+              <span className="pct">{formatPercent(f, language)}</span>
+            </div>
+            {active && (
+              <div className="progress-meta">
+                <span>{formatSpeed(item.speed, language) || '…'}</span>
+                {formatEta(item.eta, language) && (
+                  <>
+                    <span>·</span>
+                    <span>{formatEta(item.eta, language)}</span>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <span className="dl-item-date hide-narrow">{formatDate(item.createdAt, language)}</span>
+        )}
+
         <div className="row-actions">
           {item.status === 'completed' ? (
             <>
@@ -258,8 +286,8 @@ export const DownloadRow = memo(function DownloadRow({
             <Trash2 size={14} />
           </button>
         </div>
-      </td>
-    </tr>
+      </div>
+    </div>
   );
 });
 

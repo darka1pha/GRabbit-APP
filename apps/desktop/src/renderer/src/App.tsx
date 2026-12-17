@@ -4,29 +4,26 @@ import {
   AudioLines,
   Download,
   Gauge,
-  Link,
   LoaderCircle,
   Moon,
-  Plus,
+  Radio,
   RotateCw,
   Search,
   Settings,
-  Sparkles,
   Sun,
   TvMinimal,
 } from 'lucide-react';
 import { isMagnetLink } from '@grabbit/utils';
-import { CATEGORIES, type Category, type ClipboardLink, type UpdateStatusInfo } from '../../shared/types';
-import { createTranslator, I18nContext, useI18n, type MessageKey } from './i18n';
+import { type Category, type ClipboardLink, type UpdateStatusInfo } from '../../shared/types';
+import { createTranslator, I18nContext, useI18n } from './i18n';
 import { api, AppProvider, useApp } from './state';
 import { useDownloadsAggregate } from './downloads-store';
 import { formatSpeed, isHttpUrl, looksLikeDirectFile } from './format';
-import { CategoryIcon, ProgressBar, Toasts } from './components/ui';
+import { Toasts } from './components/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { MiniWidget } from './components/MiniWidget';
 import { CommandPalette } from './components/CommandPalette';
 import { OnboardingModal } from './components/OnboardingModal';
-import { GrabView } from './views/GrabView';
 import { DownloadsView } from './views/DownloadsView';
 
 // Views and modals that are not on screen at launch load when first opened
@@ -36,7 +33,7 @@ const RecognizeView = lazy(() => import('./views/RecognizeView').then((m) => ({ 
 const SettingsView = lazy(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })));
 import iconUrl from './assets/icon.png';
 
-type View = 'grab' | 'downloads' | 'recognize' | 'settings';
+type View = 'downloads' | 'recognize' | 'settings';
 
 function useSystemDark(): boolean {
   const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
@@ -49,54 +46,29 @@ function useSystemDark(): boolean {
   return dark;
 }
 
-/** Total speed and active count in the title bar. Subscribes on its own so the shell does not re-render with it. */
-function SpeedPill({ onClick }: { onClick(): void }) {
+/** Minimal live speed indicator in the title bar, shown only while actively downloading. */
+function LiveSpeedBadge({ onClick }: { onClick(): void }) {
   const { t, language } = useI18n();
   const { active, speed } = useDownloadsAggregate();
   return (
     <AnimatePresence initial={false}>
       {active > 0 && (
         <motion.button
-          initial={{ opacity: 0, scale: 0.9, y: -4 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.9, y: -4 }}
-          transition={{ type: 'spring', damping: 22, stiffness: 300 }}
-          className="speed-pill btn ghost"
+          initial={{ opacity: 0, scale: 0.92 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.92 }}
+          transition={{ duration: 0.16 }}
+          className="titlebar-speed-badge"
           onClick={onClick}
           title={t('nav.speed')}
         >
-          <Gauge size={13} /> {formatSpeed(speed, language) || '…'} · {active}
+          <span className="live-stat-dot pulsing" />
+          <Gauge size={12} />
+          <span>{formatSpeed(speed, language) || '…'}</span>
+          <span className="titlebar-speed-count">{active}</span>
         </motion.button>
       )}
     </AnimatePresence>
-  );
-}
-
-/** The status card at the bottom of the sidebar. */
-function SidebarStatus({ rpcEnabled, rpcPort, onOpen }: { rpcEnabled: boolean; rpcPort: number; onOpen(active: boolean): void }) {
-  const { t, language } = useI18n();
-  const { active, speed, percent } = useDownloadsAggregate();
-  return (
-    <div className="sidebar-status-card" onClick={() => onOpen(active > 0)}>
-      <div className="sidebar-status-row">
-        <span className="sidebar-status-label">
-          <Gauge size={13} />
-          {active > 0 ? t('status.active', { count: active }) : t('status.ready')}
-        </span>
-        <b className="sidebar-status-speed">{active > 0 ? formatSpeed(speed, language) || '0 B/s' : t('status.idle')}</b>
-      </div>
-      {active > 0 && (
-        <div style={{ marginTop: 6 }}>
-          <ProgressBar value={percent ?? 0} indeterminate={!percent} />
-        </div>
-      )}
-      {rpcEnabled && (
-        <div className="sidebar-status-meta">
-          <span className="rpc-dot on" />
-          <span>{`${t('status.rpcBridge')} :${rpcPort}`}</span>
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -111,7 +83,7 @@ function Shell() {
   const systemDark = useSystemDark();
   const theme = settings?.theme === 'system' || !settings ? (systemDark ? 'dark' : 'light') : settings.theme;
 
-  const [view, setView] = useState<View>('grab');
+  const [view, setView] = useState<View>('downloads');
   const [category, setCategory] = useState<Category | 'all'>('all');
   const [addDialog, setAddDialog] = useState<{ url?: string; mode?: 'single' | 'batch' | 'pattern' } | null>(null);
   const [torrentDialog, setTorrentDialog] = useState<{ magnet?: string; torrentPath?: string } | null>(null);
@@ -145,7 +117,7 @@ function Shell() {
 
   function openGrab(input: string) {
     setGrabInput(input);
-    setView('grab');
+    setView('downloads');
   }
 
   function handleLink(url: string) {
@@ -160,7 +132,13 @@ function Shell() {
     setTimeout(() => window.dispatchEvent(new CustomEvent('select-download', { detail: id })), 50);
   }
 
-  useEffect(() => api.app.onNavigate((v) => setView(v as View)), []);
+  useEffect(
+    () =>
+      api.app.onNavigate((v) => {
+        setView(v === 'grab' ? 'downloads' : (v as View));
+      }),
+    []
+  );
 
   // A magnet link or .torrent file opened with GRabbit from the browser or Explorer
   useEffect(
@@ -176,7 +154,7 @@ function Shell() {
     () =>
       api.app.onClipboardLink((link) => {
         setClipboardLink(link);
-        if (document.hasFocus() && view !== 'grab') {
+        if (document.hasFocus() && view !== 'downloads') {
           toast(link.url, 'info', {
             label: t('grab.useIt'),
             run: () =>
@@ -220,14 +198,12 @@ function Shell() {
     };
   }, []);
 
-  const { unfinished, categoryCounts } = useMemo(() => {
-    const counts = new Map<Category, number>();
+  const unfinished = useMemo(() => {
     let pending = 0;
     for (const d of downloads) {
-      counts.set(d.category, (counts.get(d.category) ?? 0) + 1);
       if (d.status !== 'completed') pending++;
     }
-    return { unfinished: pending, categoryCounts: counts };
+    return pending;
   }, [downloads]);
 
   if (!settings) return null;
@@ -240,26 +216,25 @@ function Shell() {
     );
   }
 
-  const navItem = (id: View, icon: React.ReactNode, label: string, count?: number) => {
-    const isActive = view === id && (id !== 'downloads' || category === 'all');
+  const railItem = (id: View, icon: React.ReactNode, label: string, badge?: number) => {
+    const isActive = view === id;
     return (
       <button
-        className={`nav-item ${isActive ? 'active' : ''}`}
-        onClick={() => {
-          setView(id);
-          if (id === 'downloads') setCategory('all');
-        }}
+        type="button"
+        className={`rail-item ${isActive ? 'active' : ''}`}
+        title={label}
+        aria-label={label}
+        onClick={() => setView(id)}
       >
         {isActive && (
           <motion.span
-            layoutId="sidebar-active-indicator"
-            className="nav-active-pill"
-            transition={{ type: 'spring', damping: 24, stiffness: 320 }}
+            layoutId="rail-active-indicator"
+            className="rail-active-bar"
+            transition={{ type: 'spring', damping: 24, stiffness: 340 }}
           />
         )}
         {icon}
-        {label}
-        {count ? <span className="count">{count}</span> : null}
+        {badge ? <span className="rail-badge">{badge > 99 ? '99+' : badge}</span> : null}
       </button>
     );
   };
@@ -302,18 +277,11 @@ function Shell() {
         <header className="titlebar">
           <div className="brand">
             <img src={iconUrl} alt="" />
-            GRabbit <small>{t('app.slogan')}</small>
+            <span>GRabbit</span>
           </div>
           <div className="spacer" />
           <div className="titlebar-actions">
-            <button
-              className="quick-pill btn ghost accent-pill"
-              onClick={() => setAddDialog({})}
-              title={`${t('dl.add')} (Ctrl+N)`}
-            >
-              <Plus size={13} />
-              <span>{t('dl.add')}</span>
-            </button>
+            <LiveSpeedBadge onClick={() => setView('downloads')} />
             {(updateStatus?.state === 'available' ||
               updateStatus?.state === 'downloading' ||
               updateStatus?.state === 'downloaded') && (
@@ -353,21 +321,6 @@ function Shell() {
               <Search size={13} />
               <span className="kbd">Ctrl+K</span>
             </button>
-            {settings.globalShortcut.enabled && (
-              <button
-                className="quick-pill btn ghost"
-                onClick={() => void api.pill.show()}
-                title={t('pill.shortcutHint')}
-              >
-                <Sparkles size={13} />
-                <span className="kbd">
-                  {settings.globalShortcut.accelerator.replace(
-                    /CommandOrControl/g,
-                    api.platform === 'darwin' ? '⌘' : 'Ctrl'
-                  )}
-                </span>
-              </button>
-            )}
             <button
               className="quick-pill btn ghost icon-pill"
               onClick={() => void api.app.toggleMiniMode(true)}
@@ -375,90 +328,63 @@ function Shell() {
             >
               <TvMinimal size={13} />
             </button>
-            <button
-              className="quick-pill btn ghost icon-pill"
-              onClick={() => void updateSettings({ theme: theme === 'dark' ? 'light' : 'dark' })}
-              title={theme === 'dark' ? t('set.theme.light') : t('set.theme.dark')}
-            >
-              {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
-            </button>
-            <SpeedPill onClick={() => setView('downloads')} />
           </div>
         </header>
 
-        <nav className="sidebar">
-          {navItem('grab', <Link size={17} />, t('nav.grab'))}
-          {navItem('downloads', <Download size={17} />, t('nav.downloads'), unfinished)}
-          {navItem('recognize', <AudioLines size={17} />, t('nav.recognize'))}
-
-          <div className="nav-section">{t('nav.categories')}</div>
-          {CATEGORIES.map((c) => {
-            const isCatActive = view === 'downloads' && category === c;
-            return (
-              <button
-                key={c}
-                className={`nav-item sub ${isCatActive ? 'active' : ''}`}
-                onClick={() => {
-                  setCategory(c);
-                  setView('downloads');
-                }}
-              >
-                {isCatActive && (
-                  <motion.span
-                    layoutId="sidebar-active-indicator"
-                    className="nav-active-pill"
-                    transition={{ type: 'spring', damping: 24, stiffness: 320 }}
-                  />
-                )}
-                <span className={`cat-dot ${c}`}>
-                  <CategoryIcon category={c} size={14} />
-                </span>
-                {t(`cat.${c}` as MessageKey)}
-                {categoryCounts.get(c) ? <span className="count">{categoryCounts.get(c)}</span> : null}
-              </button>
-            );
-          })}
+        <nav className="rail" aria-label="Main navigation">
+          {railItem('downloads', <Download size={19} />, t('nav.downloads'), unfinished)}
+          {railItem('recognize', <AudioLines size={19} />, t('nav.recognize'))}
 
           <div className="grow" />
 
-          <SidebarStatus
-            rpcEnabled={settings.extension.enabled}
-            rpcPort={settings.extension.port}
-            onOpen={(busy) => setView(busy ? 'downloads' : 'settings')}
-          />
-
-          {navItem('settings', <Settings size={17} />, t('nav.settings'))}
+          {settings.extension.enabled && (
+            <button
+              type="button"
+              className="rail-item subtle"
+              title={`${t('status.rpcBridge')} :${settings.extension.port}`}
+              aria-label={t('status.rpcBridge')}
+              onClick={() => {
+                setSettingsSection('sec-extension');
+                setView('settings');
+              }}
+            >
+              <Radio size={16} />
+              <span className="rail-rpc-dot" />
+            </button>
+          )}
+          <button
+            type="button"
+            className="rail-item subtle"
+            onClick={() => void updateSettings({ theme: theme === 'dark' ? 'light' : 'dark' })}
+            title={theme === 'dark' ? t('set.theme.light') : t('set.theme.dark')}
+            aria-label={theme === 'dark' ? t('set.theme.light') : t('set.theme.dark')}
+          >
+            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+          </button>
+          {railItem('settings', <Settings size={18} />, t('nav.settings'))}
         </nav>
 
         <main className="main">
           <AnimatePresence mode="wait">
             <motion.div
-              key={view === 'downloads' ? `${view}-${category}` : view}
+              key={view}
               className="view-stage"
-              initial={{ opacity: 0, y: 8 }}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.16, ease: 'easeOut' }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.14, ease: 'easeOut' }}
             >
               <ErrorBoundary fallbackTitle={t('app.viewRenderError')}>
-                {view === 'grab' && (
-                  <GrabView
-                    pendingInput={grabInput}
-                    clipboardLink={clipboardLink}
-                    onConsumePending={() => setGrabInput(null)}
-                    onOpenAddDialog={(url) => setAddDialog({ url })}
-                    onOpenTorrent={(magnet) => setTorrentDialog({ magnet })}
-                    onAdded={() => {
-                      setCategory('all');
-                      setView('downloads');
-                    }}
-                  />
-                )}
                 {view === 'downloads' && (
                   <DownloadsView
                     category={category}
+                    onCategoryChange={setCategory}
+                    onClearCategory={() => setCategory('all')}
                     onAdd={(url, mode) => setAddDialog({ url, mode })}
-                    onGoGrab={() => setView('grab')}
+                    onOpenTorrent={(magnet) => setTorrentDialog({ magnet })}
+                    pendingGrabInput={grabInput}
+                    clipboardLink={clipboardLink}
+                    onConsumePendingGrab={() => setGrabInput(null)}
                     onGoSettings={(section) => {
                       if (section) setSettingsSection(section);
                       setView('settings');
@@ -536,7 +462,7 @@ function Shell() {
         isOpen={commandPaletteOpen}
         onClose={() => setCommandPaletteOpen(false)}
         onNavigate={(v, s) => {
-          setView(v);
+          setView(v === 'grab' ? 'downloads' : v);
           if (s) setSettingsSection(s);
         }}
         onOpenAdd={(mode) => setAddDialog({ mode })}
